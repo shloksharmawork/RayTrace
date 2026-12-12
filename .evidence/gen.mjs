@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const BASE = '696b197';
+const BASE = 'cb87076';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 // Only what the report redactor needs: the module's own imports are stubbed.
