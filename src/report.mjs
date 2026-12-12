@@ -102,6 +102,12 @@ const REDIS_AUTH = /(?<=\bredis-cli\s+-a\s+["']?)(?!\[REDACTED|\$|-)[^\s"'&]{8,}
 const AZURE_ACCOUNT_KEY = /(?<=--account-key\s+["']?)(?!\[REDACTED|\$|-)[^\s"'&]{8,}/gi;
 const OPENSSL_PASS = /(\bopenssl\s+\S+\s+-pass\s+pass:)(?!\[REDACTED|\$)[^\s"'&]{8,}/gi;
 const OPENSSL_PASS_FLAG = /(\bopenssl\s+\S+\s+-pass\s+)(?!\[REDACTED|\$|-)[^\s"'&]{8,}/gi;
+// `openssl enc -k PASSWORD` and `-K HEX` take the key itself, after the
+// subcommand and any cipher flags. `-kfile` is a file and `-$KEY` a reference.
+const OPENSSL_KEY = /(\bopenssl\s+enc\b(?:\s+-[A-Za-z0-9:._-]{1,40}){0,6}\s+-[kK][ \t]+)(?!\[REDACTED|\$)[^\s"'&]{6,}/gi;
+// Samba carries the password inside the operand: `-U user%password`, and
+// `--user=user%password`. The user stays, the part after `%` is the secret.
+const SMB_PASSWORD = /((?:^|[\s(])(?:-U|--user)(?:=|\s+)[^\s%:]*%)(?!\[REDACTED|\$)[^\s"'&]{6,}/gi;
 // Flags that write a secret without naming one: a registry's `_authToken`
 // (`npm config set //registry.npmjs.org/:_authToken <token>`) and the value
 // `gh secret`/`gh variable set` and `redis-cli --pass` take. The stored trace
@@ -134,6 +140,8 @@ export function redactSecrets(text) {
   out = out.replace(REGISTRY_AUTH_TOKEN, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(CLI_SECRET_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(OPENSSL_PASS, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  out = out.replace(OPENSSL_KEY, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  out = out.replace(SMB_PASSWORD, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(EXTENDED_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
