@@ -430,6 +430,17 @@ test('a leading option is not mistaken for the script a package manager ran', ()
   // An option with nothing after it names no script, so the command is shown
   // as it was written instead of being called a script.
   assert.equal(describeCommand('npm --version'), null);
+  // `-r` is `--recursive` and pnpm's `-w` is `--workspace-root`: both are
+  // boolean, so neither takes the next word. Only npm's `-w` names a workspace.
+  // Reading them as valued described `pnpm -r test` as nothing at all and
+  // `pnpm -w add -D typescript` as "ran the typescript script".
+  assert.equal(describeCommand('pnpm -r test'), 'ran the test script');
+  assert.equal(describeCommand('pnpm -r build'), 'ran the build script');
+  assert.equal(describeCommand('pnpm -w test'), 'ran the test script');
+  assert.equal(describeCommand('pnpm -w add -D typescript'), 'installed dependencies');
+  assert.equal(describeCommand('pnpm -w run build'), 'ran the build script');
+  // npm's `-w` does take a workspace.
+  assert.equal(describeCommand('npm -w web test'), 'ran the test script');
   // The shapes that already worked still read the same.
   assert.equal(describeCommand('npm test'), 'ran the test script');
   assert.equal(describeCommand('npm install'), 'installed dependencies');
