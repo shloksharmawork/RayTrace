@@ -1,0 +1,65 @@
+// A passphrase handed to a tool on the command line: `gpg --passphrase`,
+// `ssh-keygen -N`, `htpasswd -b`. These tools name the secret by a flag or an
+// operand the name-based rule cannot key on (`--passphrase` is not `password`,
+// and htpasswd's password is the word after a user, not a flag's value), so
+// both the stored trace and the public report comment kept them readable.
+//
+// `http -a user:password` and `ab -A user:password` are the same leak with a
+// colon: the user name is evidence, the part after it is the password.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { redact } from '../proxy/redact.mjs';
+import { redactSecrets } from '../src/report.mjs';
+
+// Built from parts, like the other redaction tests.
+const PASSWORD = 'Tr0ub4dor3' + 'xQzLongerPw';
+
+// [name, command with {PW} where the password goes]
+const MASKED = [
+  ['gpg --passphrase', `gpg --batch --passphrase {PW} -c f`],
+  ['gpg --passphrase after another flag', `gpg -c --passphrase {PW} f`],
+  ['gpg --passphrase last', `gpg --symmetric --passphrase {PW} f`],
+  ['ssh-keygen -N', `ssh-keygen -N {PW} -f /tmp/k -t ed25519`],
+  ['ssh-keygen -N last', `ssh-keygen -f /tmp/k -t ed25519 -N {PW}`],
+  ['htpasswd -b', `htpasswd -b /etc/nginx/.htpasswd admin {PW}`],
+  ['htpasswd -Bbn', `htpasswd -Bbn admin {PW}`],
+  ['http -a user:password', `http -a me:{PW} POST https://api.internal/x`],
+  ['http --auth user:password', `http --auth me:{PW} GET https://api.internal/x`],
+  ['ab -A user:password', `ab -A me:{PW} -n 10 https://api.internal/`],
+];
+
+for (const [name, template] of MASKED) {
+  test(`masks a password given to ${name}`, () => {
+    const command = template.replace('{PW}', PASSWORD);
+    const canonical = redact(command);
+    assert.ok(!canonical.text.includes(PASSWORD), `canonical leaked: ${canonical.text}`);
+    const report = redactSecrets(command);
+    assert.ok(!report.text.includes(PASSWORD), `report leaked: ${report.text}`);
+  });
+}
+
+// The user name in `-a me:PASSWORD` stays: it is what the command was for.
+test('keeps the user name of an httpie and ab credential readable', () => {
+  const command = `http -a deploy:${PASSWORD} POST https://api.internal/x`;
+  assert.ok(redact(command).text.includes('deploy:'), redact(command).text);
+  assert.ok(redactSecrets(command).text.includes('deploy:'), redactSecrets(command).text);
+});
+
+// What it masks, it must not widen: a file, an empty passphrase, a reference,
+// and the same flags on programs that mean something else by them.
+const READABLE = [
+  ['--passphrase-file', 'gpg --batch --passphrase-file /tmp/p -c f'],
+  ['an empty -N', 'ssh-keygen -N "" -f /tmp/k'],
+  ['a $VAR', 'gpg --batch --passphrase $GPG_PASS -c f'],
+  ['htpasswd without -b', 'htpasswd -n admin'],
+  ['ab without -A', 'ab -n 10 https://api.internal/'],
+  ['a -p directory flag', 'mkdir -p src/components'],
+  ['git add -p', 'git add -p src/index.ts'],
+];
+
+for (const [name, command] of READABLE) {
+  test(`leaves ${name} readable`, () => {
+    assert.equal(redact(command).text, command);
+    assert.equal(redactSecrets(command).text, command);
+  });
+}

@@ -114,6 +114,17 @@ const REGISTRY_AUTH_TOKEN = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:npm|pnpm|yarn)\s+(?:c
 const CLI_SECRET_VALUE = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:gh\s+secret\s+set|gh\s+variable\s+set|redis-cli)\b[^\n;&|]*?\s(?:--body|--pass|-a)(?:=|\s)\s*["']?)(?!\[REDACTED|\$)[^\s"'&;|`]{8,}/gim;
 const URL_TOKEN_USER = /(\b[a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED|\$)[^\s:/@]{8,}(?=@)/gi;
 const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(?=@)/gi;
+// `gpg --passphrase VALUE`, `ssh-keygen -N VALUE` (the passphrase of the key it
+// writes), and `htpasswd -b FILE USER VALUE`, where the password is an operand
+// rather than a flag's value. A `--passphrase-file`, an empty `-N ""` and a
+// `$VAR` take no secret.
+const PASSPHRASE_FLAG = /(?<=^|[\s(])((?:--passphrase|-N)\s+["']?)(?!\[REDACTED|\$|-)[^\s"'&]{8,}/gi;
+const HTPASSWD_PASSWORD = /((?<=^|[\s(])htpasswd\b(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*b[A-Za-z]*\s+(?:[^\s"'&]+\s+)?[^\s"'&]+\s+["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/gi;
+// `http -a user:password` and `ab -A user:password`: the user stays readable.
+const TOOL_BASIC_AUTH = /(?:^|[\s(])((?:-a|--auth|-A)\s+(?:[^\s:"'@]{1,128}:))(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
+// Only where the flag means a credential: `http -a`/`--auth`, `ab -A`,
+// `smbclient -U`, `redis-cli -a`.
+const TOOL_AUTH_CONTEXT = /\b(?:https?|ab|smbclient|rpcclient|smbcacls|smbget|redis-cli)\b/i;
 
 /** The text with anything that looks like a secret replaced, and how many were. */
 export function redactSecrets(text) {
@@ -137,6 +148,11 @@ export function redactSecrets(text) {
   out = out.replace(EXTENDED_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  out = out.replace(PASSPHRASE_FLAG, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  out = out.replace(HTPASSWD_PASSWORD, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  if (TOOL_AUTH_CONTEXT.test(out)) {
+    out = out.replace(TOOL_BASIC_AUTH, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  }
   out = out.replace(COOKIE_SECRET, (match, prefix, value) => {
     if (/\[REDACTED/.test(value) || !/[^=\s;]=[^=\s;]/.test(value)) return match;
     count += 1;

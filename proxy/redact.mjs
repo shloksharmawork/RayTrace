@@ -494,6 +494,12 @@ const FLAG_SECRETS = [
   { flag: '-p', programs: /^az$/, needs: /^login$/, exact: true },
   // `twine upload -u __token__ -p pypi-…`.
   { flag: '-p', programs: /^twine$/, exact: true },
+  // `gpg --passphrase VALUE` and OpenPGP's short `--passphrase`.
+  // `--passphrase-file` is a path, so the flag has to end the word.
+  { flag: '--passphrase', programs: /^(?:gpg|gpg2)$/, exact: true },
+  // `ssh-keygen -N NEW_PASSPHRASE`: the passphrase of the key it writes. `""`
+  // is "no passphrase" and stays readable, like a `$VAR` reference.
+  { flag: '-N', programs: /^ssh-keygen$/, exact: true },
   // `gh secret set NAME --body VALUE`; `secret` must be gh's subcommand, so an
   // issue titled "secret" keeps its `--body`.
   { flag: '--body', programs: /^gh$/, needs: /^secret$/, adjacent: true, exact: true },
@@ -501,6 +507,10 @@ const FLAG_SECRETS = [
   // Samba: `-U user%password`; the user stays, the part after `%` is masked.
   { flag: '-U', programs: /^(?:smbclient|rpcclient|smbcacls|smbget)$/, after: '%' },
   { flag: '--user', programs: /^(?:smbclient|rpcclient|smbcacls|smbget)$/, after: '%' },
+  // httpie and ApacheBench take `user:password` as one operand; the user stays.
+  { flag: '-a', programs: /^https?$/, after: ':' },
+  { flag: '--auth', programs: /^https?$/, after: ':' },
+  { flag: '-A', programs: /^ab$/, after: ':' },
   // The secret is the value of a named header, not the argument after `-H`.
   { flag: '-H', programs: /^curl$/, header: /^cookie\s*:\s*/i },
   { flag: '--header', programs: /^curl$/, header: /^cookie\s*:\s*/i },
