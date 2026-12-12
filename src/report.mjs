@@ -99,12 +99,12 @@ const OPENSSL_PASS_FLAG = /(\bopenssl\s+\S+\s+-pass\s+)(?!\[REDACTED|\$|-)[^\s"'
 // (`npm config set //registry.npmjs.org/:_authToken <token>`) and the value
 // `gh secret`/`gh variable set` and `redis-cli --pass` take. The stored trace
 // keeps a per-command rule for each (proxy/redact.mjs); the report had none,
-// so these reached public pull-request comments. `--body-file`,
-// `--notes-file` and a `$VAR` take no secret and stay readable.
-const REGISTRY_AUTH_TOKEN = /((?:_authToken|\._auth)\s+["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/gi;
-// The value `gh secret set` / `gh variable set` and `redis-cli --pass` take.
-// Anchored to the command, so `-a` or `--body` elsewhere in a line is left alone.
-const CLI_SECRET_VALUE = /^((?:sudo\s+)?(?:gh\s+secret\s+set|gh\s+variable\s+set|redis-cli)\b[^\n]*?\s(?:--body|--pass|-a)(?:=|\s)\s?["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/gim;
+// so these reached public pull-request comments. Both are anchored on a
+// command boundary and stop at the next one, so a `-a` or a later command's
+// flag is not masked with them. `--body-file`, `--notes-file` and a `$VAR`
+// take no secret and stay readable.
+const REGISTRY_AUTH_TOKEN = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:npm|pnpm|yarn)\s+(?:config\s+)?set\b[^\n;&|]*?(?:_authToken|\._auth)\s+["']?)(?!\[REDACTED|\$)[^\s"'&;|`]{8,}/gim;
+const CLI_SECRET_VALUE = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:gh\s+secret\s+set|gh\s+variable\s+set|redis-cli)\b[^\n;&|]*?\s(?:--body|--pass|-a)(?:=|\s)\s*["']?)(?!\[REDACTED|\$)[^\s"'&;|`]{8,}/gim;
 const URL_TOKEN_USER = /(\b[a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED|\$)[^\s:/@]{8,}(?=@)/gi;
 const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(?=@)/gi;
 
