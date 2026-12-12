@@ -504,6 +504,11 @@ const FLAG_SECRETS = [
   // The secret is the value of a named header, not the argument after `-H`.
   { flag: '-H', programs: /^curl$/, header: /^cookie\s*:\s*/i },
   { flag: '--header', programs: /^curl$/, header: /^cookie\s*:\s*/i },
+  // `curl -b "session=…"` / `--cookie "session=…"` sends the same cookie
+  // without a header name. `-b` with a file name (`-b cookies.txt`) has no
+  // `=` and stays readable; the whole `name=value` list is the credential.
+  { flag: '-b', programs: /^curl$/, cookie: true },
+  { flag: '--cookie', programs: /^curl$/, cookie: true },
 ];
 
 /** Strips what a tool call's JSON wrapper leaves in front of a word, so
@@ -619,6 +624,26 @@ function redactFlagSecrets(text, bump) {
           valueEnd += 1;
         }
         if (valueEnd - valueStart < 8) continue;
+        found.push([valueStart, valueEnd]);
+        i = valueEnd - 1;
+        masked = true;
+        continue;
+      }
+
+      // `curl -b "session=…"`: mask the whole `name=value` list, not a file
+      // name. A `$VAR` is a reference and stays readable.
+      if (rule.cookie) {
+        const openQuote = CODE_QUOTE(text.charCodeAt(valueStart)) ? text.charCodeAt(valueStart) : 0;
+        if (openQuote) valueStart += 1;
+        let valueEnd = valueStart;
+        while (valueEnd < n) {
+          const hc = text.charCodeAt(valueEnd);
+          if (openQuote ? hc === openQuote : (CODE_SPACE(hc) || CODE_QUOTE(hc))) break;
+          if (hc === 10 || hc === 13) break;
+          valueEnd += 1;
+        }
+        const cookie = text.slice(valueStart, valueEnd);
+        if (!/[^=\s;]=[^=\s;]/.test(cookie) || cookie[0] === '$' || MARKER.test(cookie)) continue;
         found.push([valueStart, valueEnd]);
         i = valueEnd - 1;
         masked = true;
