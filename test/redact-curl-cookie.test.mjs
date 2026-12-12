@@ -34,6 +34,10 @@ const READABLE = [
   ['a cookie file with --cookie', 'curl --cookie /tmp/jar.txt https://api.internal/x'],
   ['a cookie reference', 'curl -b "$SESSION" https://api.internal/x'],
   ['a plain page request', 'curl https://api.internal/x'],
+  // `-b` on another program, and a curl command that ends before it does.
+  ['git checkout -b on a curl line', 'curl -s https://x.dev && git checkout -b "feature/new-login"'],
+  ['grep -B on a curl line', 'curl -s https://x.dev | grep -B "TypeError"'],
+  ['a quoted jar path', 'curl -b "/tmp/cookiejar" https://x.dev'],
 ];
 
 for (const [name, command] of READABLE) {

@@ -117,9 +117,11 @@ const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(
 // `curl -b "session=…"` / `--cookie "session=…"` sends a cookie without a
 // header name. A cookie list may hold spaces (`-b "theme=dark; session=…"`),
 // so the quoted form is read to its closing quote and the unquoted form ends
-// at the first space; `-b cookies.txt` is a file and has no `=`.
-const CURL_COOKIE = /((?:^|[\s(])(?:-b|--cookie)(?:=|\s+))(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s"'&]*=[^\s"'&]{1,200}))/gi;
-const CURL_COOKIE_CONTEXT = /\bcurl\b/i;
+// at the first space. Both must hold a `name=value` pair: `-b cookies.txt` is
+// a file and `-b "/tmp/cookiejar"` is a path. Case-sensitive and anchored on
+// the `curl` command itself, ending at the next `;`, `&&` or `|`, so another
+// program's `-b` (`git checkout -b`, `grep -B`) on the same line stays.
+const CURL_COOKIE = /(\bcurl(?:\.exe)?\b[^\n;&|]*?(?<![\w-])(?:-b|--cookie)(?:=|\s+))(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s"'&]*=[^\s"'&]{1,200}))/g;
 
 /** The text with anything that looks like a secret replaced, and how many were. */
 export function redactSecrets(text) {
@@ -140,15 +142,16 @@ export function redactSecrets(text) {
   out = out.replace(REGISTRY_AUTH_TOKEN, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(CLI_SECRET_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(OPENSSL_PASS, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
-  if (CURL_COOKIE_CONTEXT.test(out)) {
-    out = out.replace(CURL_COOKIE, (match, prefix, double, single, bare) => {
-      const value = double ?? single ?? bare ?? '';
-      if (value.endsWith('.txt') || value.endsWith('.jar')) return match;
-      if (value[0] === '$' || value.startsWith('[REDACTED')) return match;
-      count += 1;
-      return `${prefix}[REDACTED]`;
-    });
-  }
+  out = out.replace(CURL_COOKIE, (match, prefix, double, single, bare) => {
+    const value = double ?? single ?? bare ?? '';
+    // The quoted forms carry a path too, so the `=` test is what separates a
+    // cookie from a jar; a `$VAR` is a reference.
+    if (!/[^=\s;]=[^=\s;]/.test(value)) return match;
+    if (value.endsWith('.txt') || value.endsWith('.jar')) return match;
+    if (value[0] === '$' || value.startsWith('[REDACTED')) return match;
+    count += 1;
+    return `${prefix}[REDACTED]`;
+  });
   out = out.replace(EXTENDED_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
