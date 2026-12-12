@@ -19,6 +19,10 @@ const MASKED = [
   ['nohup', 'nohup curl'],
   ['env with a setting', 'env FOO=1 curl'],
   ['sudo with flags', 'sudo -E curl'],
+  ['a .exe suffix', 'curl.exe'],
+  ['a quoted program name', '"curl"'],
+  ['a quoted Windows path', '"C:\\tools\\curl.exe"'],
+  ['nice with a level', 'nice -n 5 curl'],
 ];
 
 for (const [name, program] of MASKED) {
