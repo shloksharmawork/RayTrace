@@ -20,6 +20,12 @@ const MASKED = [
   ['aws secretsmanager --secret-string', `aws secretsmanager create-secret --name db --secret-string ${SECRET}`],
   ['dotnet user-secrets set', `dotnet user-secrets set db ${SECRET}`],
   ['dotnet user-secrets set, quoted key', `dotnet user-secrets set "db:pass" ${SECRET}`],
+  // The key is one word, so a flag after the value must not shift the mask
+  // onto it and leave the secret in place.
+  ['user-secrets set with --project after', `dotnet user-secrets set ApiKey ${SECRET} --project ./src/Api`],
+  ['user-secrets set with a redirect', `dotnet user-secrets set ApiKey ${SECRET} >/dev/null`],
+  // A quoted value holds spaces; masking to the first one would leak the rest.
+  ['a quoted value with a space', `az keyvault secret set --vault-name kv --name db --value "correct horse battery"`],
 ];
 
 for (const [name, command] of MASKED) {

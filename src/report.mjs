@@ -120,10 +120,16 @@ const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(
 // makes the value a secret; a read (`get-parameter`, `secret show`) and a
 // `--with-decryption` leave it readable.
 const CLOUD_SECRET_WRITE = /\b(?:keyvault\s+secret\s+set|ssm\s+put-parameter|secretsmanager\s+(?:create|put)-secret)\b/i;
-const CLOUD_SECRET_VALUE = /((?<=^|[\s(])(?:--value|--secret-string)(?:=|\s)\s*["']?)(?!\[REDACTED|--|\$|@)[^\s"'&]{6,}/gi;
+// A quoted value reads to its closing quote, so `--value "correct horse
+// battery"` is masked whole and not just to the first space; an unquoted one
+// stops at the next space, a flag, a redirect or the next command.
+const CLOUD_SECRET_VALUE = /((?<=^|[\s(])(?:--value|--secret-string)(?:=|\s)\s*)(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|((?!\[REDACTED|--|\$|@)[^\s"'&;|<>]{6,}))/gi;
 // `dotnet user-secrets set KEY VALUE`: the key names a setting, not a secret,
 // so the value after it is missed by the name-based rule.
-const USER_SECRETS_VALUE = /((?<=\bdotnet\s+user-secrets\s+set\s)(?:[^\s"'&]+\s+)?["']?[^\s"'&]+["']?\s+["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/gi;
+// The key is exactly one word and the value is the next, so a `--project`
+// after the value cannot shift the mask onto the flag. A quoted value reads
+// to its closing quote.
+const USER_SECRETS_VALUE = /((?<=\bdotnet\s+user-secrets\s+set\s)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'&]+)[ \t]+)(?:"([^"\r\n]{8,})"|'([^'\r\n]{8,})'|((?!\[REDACTED|\$)[^\s"'&;|<>]{8,}))/gi;
 
 /** The text with anything that looks like a secret replaced, and how many were. */
 export function redactSecrets(text) {
@@ -145,9 +151,20 @@ export function redactSecrets(text) {
   out = out.replace(CLI_SECRET_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(OPENSSL_PASS, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   if (CLOUD_SECRET_WRITE.test(out)) {
-    out = out.replace(CLOUD_SECRET_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+    out = out.replace(CLOUD_SECRET_VALUE, (match, prefix, double, single, bare) => {
+      const value = double ?? single ?? bare;
+      // A reference, a file operand or a flag is not the secret itself.
+      if (!value || /^[\[\]$@]/.test(value)) return match;
+      count += 1;
+      return `${prefix}[REDACTED]`;
+    });
   }
-  out = out.replace(USER_SECRETS_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  out = out.replace(USER_SECRETS_VALUE, (match, prefix, double, single, bare) => {
+    const value = double ?? single ?? bare;
+    if (!value) return match;
+    count += 1;
+    return `${prefix}[REDACTED]`;
+  });
   out = out.replace(EXTENDED_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
