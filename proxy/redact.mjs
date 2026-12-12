@@ -670,6 +670,13 @@ const NPM_SECRET_KEY = /(?:_authtoken|_auth|_password|npmauthtoken|npmauthident)
 const AWS_SECRET_KEY = /(?:^|\.)aws_(?:secret_access_key|session_token)$/i;
 const GIT_SECRET_KEY = /\.[a-z0-9-]*(?:token|password|passwd|secret|smtppass|apikey)$/i;
 const RCLONE_SECRET_KEY = /^(?:pass|password|token|secret_access_key|client_secret|key|account_key|sas_url|session_token|bearer_token|api_key)$/i;
+// Flags that write a secret into a cloud secret store, where the flag's name
+// says "value", not "password": `az keyvault secret set --value`,
+// `aws ssm put-parameter --value`, `aws secretsmanager create-secret
+// --secret-string`. The subcommand is what makes the value a secret, so a read
+// (`get-parameter`, `secret show`, `--with-decryption`) stays readable.
+const WRITES_SECRET_VALUE = /\b(?:keyvault\s+secret\s+set|ssm\s+put-parameter|secretsmanager\s+(?:create|put)-secret)\b/;
+const SECRET_VALUE_FLAG = /(?<=(?:^|[\s(])(?:--value|--secret-string)(?:=|\s)\s*["']?)(?!\[REDACTED:|\$|@)[^\s"'&]{6,}/g;
 
 /**
  * Where a command's positional words hold a secret. Each handler gets the
@@ -706,6 +713,15 @@ const POSITIONAL_SECRETS = [
     const short = flags.filter((f) => /^-[A-Za-z]+$/.test(f)).join('');
     if (!short.includes('b')) return [];
     return [short.includes('n') ? 1 : 2];
+  } },
+  // `dotnet user-secrets set KEY VALUE`: the value is the second operand and
+  // the key names a setting, not a secret word, so the assignment rule misses it.
+  { programs: /^dotnet$/, takesValue: /^(?:--project|-p|--id|--configfile|--version|--sdk|--runtime|--verbosity|-v|--help|-h)$/, find: (w) => {
+    if (w[0] !== 'user-secrets' || w[1] !== 'set') return [];
+    // `set KEY VALUE`, skipping `--project x` that may sit between them.
+    let k = 2;
+    while (k < w.length && w[k].startsWith('-')) k += 2;
+    return k + 1 < w.length ? [k + 1] : [];
   } },
 ];
 
@@ -1104,6 +1120,10 @@ export function createRedactor({ enabled = true, envValues = [], extraPatterns =
     text = redactBasicAuth(text, bump);
     text = redactFlagSecrets(text, bump);
     text = redactPositionalSecrets(text, bump);
+    // A cloud secret store's `--value`: only where the subcommand writes one.
+    if (WRITES_SECRET_VALUE.test(text)) {
+      text = text.replace(SECRET_VALUE_FLAG, () => { bump('secret'); return marker('secret'); });
+    }
     if (assignments) {
       text = redactSpacedFlags(text, bump);
       text = redactAssignments(text, bump);

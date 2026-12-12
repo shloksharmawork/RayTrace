@@ -114,6 +114,16 @@ const REGISTRY_AUTH_TOKEN = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:npm|pnpm|yarn)\s+(?:c
 const CLI_SECRET_VALUE = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:gh\s+secret\s+set|gh\s+variable\s+set|redis-cli)\b[^\n;&|]*?\s(?:--body|--pass|-a)(?:=|\s)\s*["']?)(?!\[REDACTED|\$)[^\s"'&;|`]{8,}/gim;
 const URL_TOKEN_USER = /(\b[a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED|\$)[^\s:/@]{8,}(?=@)/gi;
 const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(?=@)/gi;
+// Cloud secret stores write with a flag whose name says "value":
+// `az keyvault secret set --value`, `aws ssm put-parameter --value`,
+// `aws secretsmanager create-secret --secret-string`. The subcommand is what
+// makes the value a secret; a read (`get-parameter`, `secret show`) and a
+// `--with-decryption` leave it readable.
+const CLOUD_SECRET_WRITE = /\b(?:keyvault\s+secret\s+set|ssm\s+put-parameter|secretsmanager\s+(?:create|put)-secret)\b/i;
+const CLOUD_SECRET_VALUE = /((?<=^|[\s(])(?:--value|--secret-string)(?:=|\s)\s*["']?)(?!\[REDACTED|--|\$|@)[^\s"'&]{6,}/gi;
+// `dotnet user-secrets set KEY VALUE`: the key names a setting, not a secret,
+// so the value after it is missed by the name-based rule.
+const USER_SECRETS_VALUE = /((?<=\bdotnet\s+user-secrets\s+set\s)(?:[^\s"'&]+\s+)?["']?[^\s"'&]+["']?\s+["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/gi;
 
 /** The text with anything that looks like a secret replaced, and how many were. */
 export function redactSecrets(text) {
@@ -134,6 +144,10 @@ export function redactSecrets(text) {
   out = out.replace(REGISTRY_AUTH_TOKEN, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(CLI_SECRET_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(OPENSSL_PASS, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  if (CLOUD_SECRET_WRITE.test(out)) {
+    out = out.replace(CLOUD_SECRET_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  }
+  out = out.replace(USER_SECRETS_VALUE, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   out = out.replace(EXTENDED_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
