@@ -496,10 +496,10 @@ const FLAG_SECRETS = [
   { flag: '-p', programs: /^twine$/, exact: true },
   // `gpg --passphrase VALUE` and OpenPGP's short `--passphrase`.
   // `--passphrase-file` is a path, so the flag has to end the word.
-  { flag: '--passphrase', programs: /^(?:gpg|gpg2)$/, exact: true },
+  { flag: '--passphrase', programs: /^(?:gpg|gpg2)$/, exact: true, quoted: true },
   // `ssh-keygen -N NEW_PASSPHRASE`: the passphrase of the key it writes. `""`
   // is "no passphrase" and stays readable, like a `$VAR` reference.
-  { flag: '-N', programs: /^ssh-keygen$/, exact: true },
+  { flag: '-N', programs: /^ssh-keygen$/, exact: true, quoted: true },
   // `gh secret set NAME --body VALUE`; `secret` must be gh's subcommand, so an
   // issue titled "secret" keeps its `--body`.
   { flag: '--body', programs: /^gh$/, needs: /^secret$/, adjacent: true, exact: true },
@@ -639,11 +639,17 @@ function redactFlagSecrets(text, bump) {
         const strip = rule.strip.exec(text.slice(valueStart, valueStart + 8));
         if (strip) valueStart += strip[0].length;
       }
-      if (CODE_QUOTE(text.charCodeAt(valueStart))) valueStart += 1;
+      // A `quoted` rule reads to the closing quote, because its value may hold
+      // spaces: stopping at the first space left the rest of
+      // `--passphrase="correct horse battery"` in the text.
+      const quote = CODE_QUOTE(text.charCodeAt(valueStart)) ? text.charCodeAt(valueStart) : 0;
+      if (quote) valueStart += 1;
       let valueEnd = valueStart;
       while (valueEnd < n) {
         const vc = text.charCodeAt(valueEnd);
-        if (CODE_SPACE(vc) || CODE_QUOTE(vc)) break;
+        if (rule.quoted && quote) {
+          if (vc === quote || vc === 10 || vc === 13) break;
+        } else if (CODE_SPACE(vc) || CODE_QUOTE(vc)) break;
         valueEnd += 1;
       }
       // `user%password`: only what follows the separator is the secret.

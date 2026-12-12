@@ -122,16 +122,20 @@ const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(
 // passphrase for ssh-keygen only (`ssh -N` keeps the session, `curl -N` turns
 // off buffering, `git -N` is a diff flag) and `--passphrase` is gpg's. A
 // `--passphrase-file`, an empty `-N ""` and a `$VAR` take no secret.
-const PASSPHRASE_FLAG = /((?<=^|[\s(])(?:(?:gpg|gpg2)\b[^\n;&|]*?--passphrase|ssh-keygen\b[^\n;&|]*?-N)\s+["']?)(?!\[REDACTED|\$|-)[^\s"'&]{8,}/g;
+const PASSPHRASE_FLAG = /((?<=^|[\s(])(?:(?:gpg|gpg2)\b[^\n;&|]*?--passphrase|ssh-keygen\b[^\n;&|]*?-N)(?:=|\s+))(?:"([^"\r\n]{8,})"|'([^'\r\n]{8,})'|((?!\[REDACTED|\$|-)[^\s"'&]{8,}))/g;
 const PASSPHRASE_CONTEXT = /(?:^|[\s(])(?:gpg2?|ssh-keygen)\b/;
 const HTPASSWD_PASSWORD = /((?<=^|[\s(])htpasswd\b(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*b[A-Za-z]*\s+(?:[^\s"'&]+\s+)?[^\s"'&]+\s+["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/gi;
 // `http -a user:password` and `ab -A user:password`: the user stays readable.
-// The separator before the flag is part of the match, so it is captured and
-// put back: otherwise `http -a me:pw` came out as `http-a me:[REDACTED]`.
-const TOOL_BASIC_AUTH = /((?:^|[\s(])(?:-a|--auth|-A)\s+(?:[^\s:"'@]{1,128}:))(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
+// Anchored on the program that owns the flag and stopping at the next `;`,
+// `&&` or `|`, because `-a` is another flag everywhere else -- `docker cp -a`
+// and `rsync -a` name a path, and a `curl` later on the same line must not
+// make them look like a credential. The separator before the flag is part of
+// the captured prefix so it is put back; without that `http -a me:pw` came
+// out as `http-a me:[REDACTED]`.
+const TOOL_BASIC_AUTH = /((?:^|[\s(])(?:https?|ab)\b[^\n;&|]*?(?<![\w-])(?:-a|--auth|-A)\s+(?:[^\s:"'@]{1,128}:))(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
 // Only where the flag means a credential: `http -a`/`--auth`, `ab -A`,
 // `smbclient -U`, `redis-cli -a`.
-const TOOL_AUTH_CONTEXT = /\b(?:https?|ab|smbclient|rpcclient|smbcacls|smbget|redis-cli)\b/i;
+const TOOL_AUTH_CONTEXT = /(?:^|[\s(])(?:https?|ab|smbclient|rpcclient|smbcacls|smbget|redis-cli)\b/;
 
 /** The text with anything that looks like a secret replaced, and how many were. */
 export function redactSecrets(text) {
@@ -156,7 +160,13 @@ export function redactSecrets(text) {
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   if (PASSPHRASE_CONTEXT.test(out)) {
-    out = out.replace(PASSPHRASE_FLAG, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+    out = out.replace(PASSPHRASE_FLAG, (match, prefix, double, single, bare) => {
+      // `--passphrase=`/= takes its value gluid to the flag and may quote it;
+      // a value with a space reads to its closing quote.
+      if (!(double ?? single ?? bare)) return match;
+      count += 1;
+      return `${prefix}[REDACTED]`;
+    });
   }
   out = out.replace(HTPASSWD_PASSWORD, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   if (TOOL_AUTH_CONTEXT.test(out)) {

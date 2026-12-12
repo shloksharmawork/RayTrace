@@ -26,6 +26,12 @@ const MASKED = [
   ['http -a user:password', `http -a me:{PW} POST https://api.internal/x`],
   ['http --auth user:password', `http --auth me:{PW} GET https://api.internal/x`],
   ['ab -A user:password', `ab -A me:{PW} -n 10 https://api.internal/`],
+  // `--passphrase=VALUE` glues the value to the flag, and a passphrase can
+  // hold spaces: the quoted form has to read to its closing quote.
+  ['--passphrase=VALUE', `gpg --passphrase=${PASSWORD} -c notes.txt`],
+  ['a quoted passphrase with spaces', 'gpg --passphrase="correct horse battery" -c notes.txt'],
+  ['a quoted ssh-keygen passphrase', 'ssh-keygen -N "correct horse battery" -f /tmp/k'],
+
 ];
 
 for (const [name, template] of MASKED) {
@@ -61,6 +67,10 @@ const READABLE = [
   ['kubectl -n namespace', 'kubectl get pods -n kube-system'],
   ['curl -N (no buffering)', 'curl -N https://api.internal/events'],
   ['ssh -N (no remote command)', 'ssh -N deploy@bastion.internal'],
+  // `-a` is a path for cp and rsync, and a URL later on the line must not make
+  // it look like a credential: the rule anchors on http/ab in the same segment.
+  ['docker cp -a next to a curl', 'docker cp -a web:/var/log/app ./logs && curl https://api.internal/done'],
+  ['rsync -a next to a URL', 'rsync -a backup:/srv/data/ ./data && curl https://api.internal/x'],
 ];
 
 for (const [name, command] of READABLE) {
