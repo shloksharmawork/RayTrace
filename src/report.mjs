@@ -80,10 +80,11 @@ const AWS_CONFIG_SECRET = /(?<=(?:aws[_-]?secret[_-]?access[_-]?key|aws[_-]?sess
 // A password inside a URL: scheme://user:PASSWORD@host. The user name stays.
 const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)(?!\[REDACTED|\$)[^\s@/]+(?=@)/gi;
 // The same pair typed on the command line: `curl -u user:PASSWORD`,
-// `--user`, `--proxy-user`. `curl -u user` alone asks for the password and a
+// `--user`, `--proxy-user`, and the glued `curl -uuser:PASSWORD` that curl
+// accepts and people type. `curl -u user` alone asks for the password and a
 // `$VAR` is a reference, so both stay readable. Only curl and wget take a
 // password there: `docker run -u 1000:1000` names a user and a group.
-const BASIC_AUTH = /((?:^|[\s\"'`])(?:-u|--user|--proxy-user)(?:\s*=\s*|\s+)(?:[\\]?["'])?[^\s:"'`:\\]{1,128}:)(?![\\]?["']?\$)(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
+const BASIC_AUTH = /((?:^|[\s\"'`])(?:-u|--user|--proxy-user)(?:\s*=\s*|\s*)(?:[\\]?[\"'])?[^\s:\"'`:\\]{1,128}:)(?![\\]?[\"']?\$)(?![\\]?[\"']?\[REDACTED)[^\s\"'`]{1,256}/g;
 const AUTH_COMMAND = /(?:^|[|;&("'`]\s*)(?:sudo\s+)?(?:curl|wget)\b/;
 // Canonical also masks these shapes; report sees the same command text.
 const AUTH_HEADER = /((?:\bAuthorization(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?)(?:Basic|Token|Bot)\s+)(?!\[REDACTED|\$)[A-Za-z0-9._~+/=-]{8,}/gi;
