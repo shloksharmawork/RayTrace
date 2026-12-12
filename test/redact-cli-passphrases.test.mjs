@@ -55,6 +55,12 @@ const READABLE = [
   ['ab without -A', 'ab -n 10 https://api.internal/'],
   ['a -p directory flag', 'mkdir -p src/components'],
   ['git add -p', 'git add -p src/index.ts'],
+  // -N and --passphrase mean something else on other programs. The report
+  // pattern is anchored on the command that owns the flag, so these stay.
+  ['grep -n', 'grep -n handleRequest src/app.js'],
+  ['kubectl -n namespace', 'kubectl get pods -n kube-system'],
+  ['curl -N (no buffering)', 'curl -N https://api.internal/events'],
+  ['ssh -N (no remote command)', 'ssh -N deploy@bastion.internal'],
 ];
 
 for (const [name, command] of READABLE) {

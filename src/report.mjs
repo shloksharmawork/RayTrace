@@ -118,10 +118,17 @@ const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(
 // writes), and `htpasswd -b FILE USER VALUE`, where the password is an operand
 // rather than a flag's value. A `--passphrase-file`, an empty `-N ""` and a
 // `$VAR` take no secret.
-const PASSPHRASE_FLAG = /(?<=^|[\s(])((?:--passphrase|-N)\s+["']?)(?!\[REDACTED|\$|-)[^\s"'&]{8,}/gi;
+// Anchored on the program it belongs to and case-sensitive: `-N` is a
+// passphrase for ssh-keygen only (`ssh -N` keeps the session, `curl -N` turns
+// off buffering, `git -N` is a diff flag) and `--passphrase` is gpg's. A
+// `--passphrase-file`, an empty `-N ""` and a `$VAR` take no secret.
+const PASSPHRASE_FLAG = /((?<=^|[\s(])(?:(?:gpg|gpg2)\b[^\n;&|]*?--passphrase|ssh-keygen\b[^\n;&|]*?-N)\s+["']?)(?!\[REDACTED|\$|-)[^\s"'&]{8,}/g;
+const PASSPHRASE_CONTEXT = /(?:^|[\s(])(?:gpg2?|ssh-keygen)\b/;
 const HTPASSWD_PASSWORD = /((?<=^|[\s(])htpasswd\b(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*b[A-Za-z]*\s+(?:[^\s"'&]+\s+)?[^\s"'&]+\s+["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/gi;
 // `http -a user:password` and `ab -A user:password`: the user stays readable.
-const TOOL_BASIC_AUTH = /(?:^|[\s(])((?:-a|--auth|-A)\s+(?:[^\s:"'@]{1,128}:))(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
+// The separator before the flag is part of the match, so it is captured and
+// put back: otherwise `http -a me:pw` came out as `http-a me:[REDACTED]`.
+const TOOL_BASIC_AUTH = /((?:^|[\s(])(?:-a|--auth|-A)\s+(?:[^\s:"'@]{1,128}:))(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
 // Only where the flag means a credential: `http -a`/`--auth`, `ab -A`,
 // `smbclient -U`, `redis-cli -a`.
 const TOOL_AUTH_CONTEXT = /\b(?:https?|ab|smbclient|rpcclient|smbcacls|smbget|redis-cli)\b/i;
@@ -148,7 +155,9 @@ export function redactSecrets(text) {
   out = out.replace(EXTENDED_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
-  out = out.replace(PASSPHRASE_FLAG, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  if (PASSPHRASE_CONTEXT.test(out)) {
+    out = out.replace(PASSPHRASE_FLAG, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  }
   out = out.replace(HTPASSWD_PASSWORD, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
   if (TOOL_AUTH_CONTEXT.test(out)) {
     out = out.replace(TOOL_BASIC_AUTH, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
