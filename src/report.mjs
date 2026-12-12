@@ -84,7 +84,11 @@ const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)(?!\[REDACTED|\$)[^\s@
 // `$VAR` is a reference, so both stay readable. Only curl and wget take a
 // password there: `docker run -u 1000:1000` names a user and a group.
 const BASIC_AUTH = /((?:^|[\s\"'`])(?:-u|--user|--proxy-user)(?:\s*=\s*|\s+)(?:[\\]?["'])?[^\s:"'`:\\]{1,128}:)(?![\\]?["']?\$)(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
-const AUTH_COMMAND = /(?:^|[|;&("'`]\s*)(?:sudo\s+)?(?:curl|wget)\b/;
+// curl and wget may be reached through an absolute path (`/usr/bin/curl`) or
+// through a word that only wraps a command (`time`, `env`, `xargs`, `nohup`,
+// `sudo -E`). The canonical redactor accepts the same shapes, so the two agree
+// on where a `-u user:password` is a password.
+const AUTH_COMMAND = /(?:^|[|;&(\"'`]\s*)(?:(?:sudo(?:\s+-\S+)*|time|env(?:\s+\w+=\S+)*|xargs(?:\s+-\S+)*|nohup|command|exec|nice)\s+)*(?:\S*\/)?(?:curl|wget)(?=\s|$)/;
 // Canonical also masks these shapes; report sees the same command text.
 const AUTH_HEADER = /((?:\bAuthorization(?:\\*["'])?\s*[:=]\s*(?:\\*["'])?)(?:Basic|Token|Bot)\s+)(?!\[REDACTED|\$)[A-Za-z0-9._~+/=-]{8,}/gi;
 // A Cookie header's value is a `; `-separated list of pairs: mask the whole

@@ -369,7 +369,12 @@ function redactBasicAuth(text, bump) {
   const FLAGS = ['-u', '--user', '--proxy-user'];
   // A quote before the program covers a tool call whose arguments are a JSON
   // string: `{\"command\":\"curl -u u:p https://x\"}`.
-  const AUTH_PROGRAMS = /(?:^|[|;&("'`]\s*)(?:sudo\s+)?(?:curl|wget)\b/;
+  // curl and wget may be reached through an absolute path (`/usr/bin/curl`) or
+  // through a word that only wraps a command (`time`, `env`, `xargs`, `nohup`,
+  // `sudo -E`). Reading only a bare first word missed all of them and kept the
+  // password readable. The trailing lookahead keeps a program whose name merely
+  // ends in curl out of it.
+  const AUTH_PROGRAMS = /(?:^|[|;&(\"'`]\s*)(?:(?:sudo(?:\s+-\S+)*|time|env(?:\s+\w+=\S+)*|xargs(?:\s+-\S+)*|nohup|command|exec|nice)\s+)*(?:\S*\/)?(?:curl|wget)(?=\s|$)/;
   let out = '';
   let outCursor = 0;
 
