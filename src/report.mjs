@@ -80,10 +80,11 @@ const AWS_CONFIG_SECRET = /(?<=(?:aws[_-]?secret[_-]?access[_-]?key|aws[_-]?sess
 // A password inside a URL: scheme://user:PASSWORD@host. The user name stays.
 const URL_PASSWORD = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)(?!\[REDACTED|\$)[^\s@/]+(?=@)/gi;
 // The same pair typed on the command line: `curl -u user:PASSWORD`,
-// `--user`, `--proxy-user`. `curl -u user` alone asks for the password and a
+// `--user`, `--proxy-user`, and the glued `curl -uuser:PASSWORD` that curl
+// accepts and people type. `curl -u user` alone asks for the password and a
 // `$VAR` is a reference, so both stay readable. Only curl and wget take a
 // password there: `docker run -u 1000:1000` names a user and a group.
-const BASIC_AUTH = /((?:^|[\s\"'`])(?:-u|--user|--proxy-user)(?:\s*=\s*|\s+)(?:[\\]?["'])?[^\s:"'`:\\]{1,128}:)(?![\\]?["']?\$)(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
+const BASIC_AUTH = /((?:^|[\s\"'`])(?:-u|--user|--proxy-user)(?:\s*=\s*|\s*)(?:[\\]?[\"'])?[^\s:\"'`:\\]{1,128}:)(?![\\]?[\"']?\$)(?![\\]?[\"']?\[REDACTED)[^\s\"'`]{1,256}/g;
 // curl and wget may be reached through an absolute path (`/usr/bin/curl`), a
 // `.exe` suffix or quotes, and through a short list of words that only wrap a
 // command (`time curl`, `env FOO=1 curl`, `xargs curl`, `nohup curl`,
