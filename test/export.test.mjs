@@ -112,6 +112,21 @@ test('formats trace in JSON with expected structure and export metadata', async 
   assert.ok(Array.isArray(data.trace.requests));
 });
 
+test('JSON export retains recorded step identity so tool events can be joined to their verification', async () => {
+  const writer = openEvidenceStore(dbFile);
+  const record = createTestRecord('identity-exchange', 'identity-session');
+  writer.recordExchange(record);
+  const turnId = writer.db.prepare('SELECT turn_id FROM agent_exchanges WHERE id = ?').get(record.span_id).turn_id;
+  writer.close();
+  const { trace } = JSON.parse(await exportCommand(turnId, { format: 'json' }));
+  const call = trace.events.find((event) => event.title.startsWith('Tool call:'));
+  const verification = trace.call_verifications.find((entry) => entry.call_id === 'call_1');
+  assert.equal(call.exchange_id, verification.exchange_id);
+  assert.equal(call.output_index, verification.output_index);
+  assert.equal(call.output_index, 0);
+  assert.ok(trace.events.some((event) => !Object.hasOwn(event, 'output_index')));
+});
+
 test('exports a recorded exchange as OTLP through the command', async () => {
   const writer = openEvidenceStore(dbFile);
   const turnId = writer.db.prepare('SELECT turn_id FROM agent_exchanges WHERE id = ?').get('turn_md_1').turn_id;

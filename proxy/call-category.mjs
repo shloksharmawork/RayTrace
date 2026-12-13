@@ -460,18 +460,6 @@ function programCategory(words) {
     if (exec >= 0 && args[exec + 1]) { const inner = programCategory(args.slice(exec + 1)); return inner === QUIETLY ? 'search' : inner; }
     return 'search';
   }
-/** Whether `sort` was told to write a file of its own: `-o out`, `-oout`, `--output out`, `--output=out`. */
-function sortWritesOutput(args) {
-  return args.some((arg, index) => arg === '--output' ? index + 1 < args.length : /^(?:--output=|-[a-zA-Z]*o)/.test(arg));
-}
-
-/** Whether `yq`/`gawk` were told to edit their input file in place. */
-function inPlaceEdits(program, args) {
-  if (program === 'yq') return args.some((arg) => arg === '--inplace' || arg === '-i' || /^-[a-zA-Z]*i[a-zA-Z]*$/.test(arg));
-  // gawk spells it `-i inplace` (an included library), so the value matters.
-  return args.some((arg, index) => arg === '-i' && args[index + 1] === 'inplace');
-}
-
   if (program === 'sed') return args.some((arg) => /^(-i|--in-place)/.test(arg) || /^-[a-zA-Z]*i/.test(arg)) ? 'edit' : 'read';
   if (program === 'perl') return args.some((arg) => /^-[a-zA-Z]*i/.test(arg)) ? 'edit' : 'run';
   if (program === 'tee') return has(args, '-a', '--append') ? 'edit' : 'write';
@@ -560,13 +548,6 @@ function inPlaceEdits(program, args) {
   if (windows === 'out-file' || windows === 'tee-object') return has(args.map((arg) => arg.toLowerCase()), '-append') ? 'edit' : 'write';
   if (Object.hasOwn(WINDOWS, windows)) return WINDOWS[windows];
 
-  // A tool that writes a file of its own is not a plain read: `sort -o out in`
-  // and `yq -i .a=1 f.yaml` replace a file with no `>` to notice. sort's output
-  // flag is `-o out`, `-oout` or `--output=out`; yq's `-i`/`--inplace` and
-  // gawk's `-i inplace` edit the input file in place. The other awk is not
-  // gawk's and has no such flag.
-  if (program === 'sort' && sortWritesOutput(args)) return 'edit';
-  if ((program === 'yq' || program === 'gawk') && inPlaceEdits(program, args)) return 'edit';
   for (const [category, programs] of [['read', READ], ['search', SEARCH], ['write', WRITE], ['edit', EDIT], ['delete', DELETE],
     ['test', TEST], ['build', BUILD], ['web', WEB], ['run', RUN]]) if (programs.has(program)) return category;
   return SCRIPT_PATH.test(list[0]) ? 'run' : VAGUE;
@@ -594,11 +575,9 @@ function partsOf(line) {
     if (char === '\\') { index += 1; continue; }
     // A command substitution's inside is a command of its own.
     if (two === '&&' || two === '||' || two === '$(') { cut(index, 2); index += 1; continue; }
-    // `>|` is the noclobber override: the `|` belongs to the redirect, not to
-    // a pipe. Splitting here read `echo hi >| out.txt` as two parts, and
-    // neither was a write, so the call was left uncategorised.
-    if (char === '|' && masked[index - 1] === '>') continue;
-    if (char === ';' || char === '\n' || char === '|' || char === '`') { cut(index, 1); continue; }
+    if (char === ';' || char === '\n' || char === '`') { cut(index, 1); continue; }
+    // `>|` is POSIX noclobber output redirection, not a pipe.
+    if (char === '|' && masked[index - 1] !== '>') { cut(index, 1); continue; }
     // A lone & backgrounds a command; next to > it is part of a redirect (2>&1, &>).
     if (char === '&' && masked[index - 1] !== '>' && masked[index + 1] !== '>') cut(index, 1);
   }

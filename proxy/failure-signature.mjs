@@ -43,13 +43,19 @@ function pythonException(text) {
   return exception;
 }
 
+// Gemini CLI's shell result is `Output: <command output>` followed by its own
+// lines (`Exit Code: N`, `Signal:`, `Background PIDs:`, `Process Group PGID:`).
+// Neither the label nor those lines are the error.
+const GEMINI_RUNNER_LINE = /^(exit code: -?\d+|signal: \S+|background pids: .+|process group pgid: \d+)$/i;
+
 function pickLine(text) {
+  text = String(text ?? '').replace(/^Output: /, '');
   const exception = pythonException(text);
   if (exception) return exception;
   const all = String(text ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
   // The runner's header ("Process exited with code 1") would cluster every
   // failure of a tool together; the output below it is the real signature.
-  const lines = all.filter((line) => !RUNNER_HEADER.test(line));
+  const lines = all.filter((line) => !RUNNER_HEADER.test(line) && !GEMINI_RUNNER_LINE.test(line));
   const pool = lines.length ? lines : all;
   if (!pool.length) return '';
   return pool.find((line) => ERRORISH.test(line)) ?? pool[0];

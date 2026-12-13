@@ -346,8 +346,16 @@ function redactAssignments(text, bump) {
     const credentialName = !isFlag && flat && !codeValue
       && (CREDENTIAL_NAME_UPPER.test(bareName) || CREDENTIAL_NAME.test(bareName));
     const loose = passwordish || credentialName || (isFlag && flat && CREDENTIAL_ONLY_FLAG.test(nameOnly));
+    // The `=` form of a flag that can only mean a credential gets the same sha
+    // exception as the spaced form: `--token=<32 hex>` is a token, while
+    // `--token-sha=` and a bare `commit=` name a hash.
+    const shaName = SHA_NAME_SEGMENT.test(nameOnly) || SHA_NAME_CAMEL.test(nameOnly);
     const secret = hexSecretUnderName(text.slice(nameStart, identEnd), value) || (loose
-      ? looksLikeSecretValue(value, { minLength: 8, minEntropy: 2.5 })
+      ? looksLikeSecretValue(value, {
+        minLength: 8,
+        minEntropy: 2.5,
+        gitShaIsSecret: isFlag && CREDENTIAL_ONLY_FLAG.test(nameOnly) && !shaName,
+      })
       : looksLikeSecretValue(value));
     if (secret) {
       bump('secret');
@@ -423,8 +431,13 @@ function redactSpacedFlags(text, bump) {
     // 3.38) and `--secret hunter2hunter2` through in the clear.
     const nameOnly = text.slice(nameStart, nameEnd).replace(/[_.-]/g, '');
     const credentialName = /pass|pwd/i.test(name) || CREDENTIAL_ONLY_FLAG.test(nameOnly);
+    // A name that could hold a commit id keeps its sha (`--token-sha`), so the
+    // sha exception is only lifted for a flag that can mean nothing else.
+    const shaName = SHA_NAME_SEGMENT.test(nameOnly) || SHA_NAME_CAMEL.test(nameOnly);
     const secret = hexSecretUnderName(text.slice(nameStart, nameEnd), value)
-      || looksLikeSecretValue(value, credentialName ? { minLength: 8, minEntropy: 2.5 } : undefined);
+      || looksLikeSecretValue(value, credentialName
+        ? { minLength: 8, minEntropy: 2.5, gitShaIsSecret: !shaName }
+        : undefined);
     if (!secret) continue;
     bump('secret');
     out += text.slice(outCursor, valStart) + marker('secret');
@@ -560,7 +573,7 @@ function redactBasicAuth(text, bump) {
  * redis-cli and nothing in `ls -a`. */
 const FLAG_SECRETS = [
   // docker & friends: `-p` is a password only for `login`.
-  { flag: '-p', programs: /^(?:docker|podman|nerdctl|buildah)$/, needs: /^login$/ },
+  { flag: '-p', programs: /^(?:docker|podman|nerdctl|buildah|helm|oras|skopeo|crane)$/, needs: /^login$/ },
   // mysql-family: the password is glued (`-pSECRET`); spaced, `-p` is a port.
   { flag: '-p', programs: /^(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)$/, glued: true },
   // mongosh and the MongoDB tools take the password glued, like mysql.
@@ -902,6 +915,8 @@ const POSITIONAL_SECRETS = [
   { programs: /^cf$/, takesValue: /^--origin$/, find: (w) => (w[0] === 'auth' ? [2] : []) },
   // `rabbitmqctl add_user NAME PASSWORD`, `change_password NAME PASSWORD`.
   { programs: /^rabbitmqctl$/, takesValue: /^(?:-n|--node|-t|--timeout|--vhost|-p)$/, find: (w) => (/^(?:add_user|change_password)$/.test(w[0] ?? '') ? [2] : []) },
+  // `vault login TOKEN` (positional root/service/batch token; `-` reads stdin, `key=val` is handled by NAMED_SECRET).
+  { programs: /^vault$/, takesValue: /^(?:-address|-ca-cert|-ca-path|-client-cert|-client-key|-tls-server-name|-format|-method|-path|-ns|-namespace|-output-curl-string)$/, find: (w) => (w[0] === 'login' && w[1] && !w[1].includes('=') && w[1] !== '-' && !w[1].startsWith('$') ? [1] : []) },
   // Windows `net user NAME PASSWORD [/add]` and `net use [X:] \\\\server\\share PASSWORD
   // [/user:NAME]`. Its options start with `/`, so they are dropped here; `*` prompts.
   { programs: /^net(?:\.exe)?$/i, find: (all) => {
@@ -1267,14 +1282,20 @@ export function shannonEntropy(value) {
  * Does a value found after a secret word look like a real secret? Long and
  * mixed enough that it is not a setting, a word or a reference.
  */
-export function looksLikeSecretValue(value, { minLength = 16, minEntropy = 3.5 } = {}) {
+export function looksLikeSecretValue(value, { minLength = 16, minEntropy = 3.5, gitShaIsSecret = false } = {}) {
   const text = String(value ?? '');
   if (text.length < minLength) return false;
   if (MARKER.test(text) || UUID.test(text) || REFERENCE.test(text) || PATHLIKE.test(text) || PLACEHOLDER.test(text)) return false;
   // A SHA after "token" is still a git SHA most of the time (`--token-sha`,
   // `cache_key: <sha>`); hex secrets of the same length are rare enough to
   // accept the miss in exchange for never eating commit ids.
-  if (GIT_SHA.test(text)) return false;
+  // A sha is a commit id under a name that could hold one, but under a flag that
+  // can only mean a credential (`--token`, `--api-key`, `--secret`) it is not:
+  // a 32- or 40-character hex token (Datadog, Twilio, Sentry) has exactly that
+  // shape, and the length and entropy checks below are the only ones left to
+  // see it. The caller decides, so `cache_key`, `token_sha` and `commitSha`
+  // keep their hashes.
+  if (GIT_SHA.test(text) && !gitShaIsSecret) return false;
   if (/^\d+$/.test(text)) return false;
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((re) => re.test(text)).length;
   if (classes < 2) return false;
