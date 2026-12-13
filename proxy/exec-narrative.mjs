@@ -446,7 +446,7 @@ export function attributeMarked(commands) {
  * both. Getting that wrong eats a real script name, which is the bug this
  * helper exists to avoid. */
 const VALUED_OPTIONS = new Set([
-  '--prefix', '--dir', '--workspace', '--filter', '--filter-prod',
+  '--prefix', '--dir', '--cwd', '--workspace', '--filter', '--filter-prod',
   '--reporter', '--registry', '--cache', '--userconfig', '--tag', '--omit',
   '--include', '--save-prefix', '--loglevel', '--depth', '--location', '--scope',
 ]);
@@ -632,7 +632,11 @@ function describeClause(clause) {
       }
       return sub ? (GIT_PLAIN[sub] ?? `ran git ${sub}`) : null;
     }
-    case 'npm': case 'yarn': case 'pnpm': {
+    // `bun` runs a script named without `run` and installs with `add`, the way
+    // pnpm does, so it belongs with them: every other part of the trace already
+    // treats it as a package manager (call-category places `bun install` as a
+    // build and `bun test` as a test), and only the sentence was missing.
+    case 'npm': case 'yarn': case 'pnpm': case 'bun': {
       // `npm --prefix app run build` names the script after its options, so an
       // option that takes a value takes the value with it; reading the first
       // word blindly called this "ran the --prefix script".
@@ -641,9 +645,9 @@ function describeClause(clause) {
       if (!script) return null;
       if (script === 'install' || script === 'i' || script === 'ci' || script === 'add') return 'installed dependencies';
       if (script === 'test') return 'ran the test script';
-      if (prog === 'npm' && (script === 'exec' || script === 'x')) {
+      if ((prog === 'npm' || prog === 'bun') && (script === 'exec' || script === 'x')) {
         const at = words.indexOf(script);
-        return words[at + 1] ? `ran ${words[at + 1]} (via npm exec)` : null;
+        return words[at + 1] ? `ran ${words[at + 1]} (via ${prog} exec)` : null;
       }
       return `ran the ${script} script`;
     }
