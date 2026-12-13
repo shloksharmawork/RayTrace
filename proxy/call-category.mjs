@@ -575,6 +575,10 @@ function partsOf(line) {
     if (char === '\\') { index += 1; continue; }
     // A command substitution's inside is a command of its own.
     if (two === '&&' || two === '||' || two === '$(') { cut(index, 2); index += 1; continue; }
+    // `>|` is the noclobber override: the `|` belongs to the redirect, not to
+    // a pipe. Splitting here read `echo hi >| out.txt` as two parts, and
+    // neither was a write, so the call was left uncategorised.
+    if (char === '|' && masked[index - 1] === '>') continue;
     if (char === ';' || char === '\n' || char === '|' || char === '`') { cut(index, 1); continue; }
     // A lone & backgrounds a command; next to > it is part of a redirect (2>&1, &>).
     if (char === '&' && masked[index - 1] !== '>' && masked[index + 1] !== '>') cut(index, 1);
