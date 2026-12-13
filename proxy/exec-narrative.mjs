@@ -460,6 +460,10 @@ function takesValue(arg, prog) {
   if (VALUED_OPTIONS.has(arg)) return true;
   return VALUED_SHORT_OPTIONS[prog]?.has(arg) === true;
 }
+/** npm's short forms of its own verbs: `npm r <script>` and `npm rum <script>`
+ * are `npm run <script>`. */
+const NPM_RUN_ALIAS = new Set(['run', 'run-script', 'rum', 'urn', 'r']);
+
 function bareWords(args, prog) {
   const words = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -689,7 +693,11 @@ function describeClause(clause) {
       // option that takes a value takes the value with it; reading the first
       // word blindly called this "ran the --prefix script".
       const words = bareWords(args, prog);
-      const script = words[0] === 'run' ? words[1] : words[0];
+      // `npm r <script>` / `npm rum <script>` are `npm run <script>` (npm help 7
+      // npm-scripts), so the sentence names the script, not the short verb:
+      // `npm r build` is "ran the build script", not "ran the r script".
+      const verb = words[0];
+      const script = verb === 'run' || NPM_RUN_ALIAS.has(verb) ? words[1] : words[0];
       if (!script) return null;
       if (script === 'install' || script === 'i' || script === 'ci' || script === 'add') return 'installed dependencies';
       if (script === 'test') return 'ran the test script';

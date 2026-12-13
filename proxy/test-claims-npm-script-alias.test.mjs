@@ -23,6 +23,7 @@ import test from 'node:test';
 
 import { shellCategory } from './call-category.mjs';
 import { isTestRunnerCommand } from './test-claims.mjs';
+import { describeCommand } from './exec-narrative.mjs';
 
 test('every spelling of `npm test` is placed as a test', () => {
   for (const command of ['npm test', 'npm t', 'npm tst', 'npm run test', 'npm run t', 'npm r test', 'npm rum test', 'npm run-script test']) {
@@ -56,4 +57,13 @@ test("npm's other verbs are not read as `run`", () => {
   assert.equal(shellCategory('npm install'), 'build');
   assert.equal(isTestRunnerCommand('npm test'), true);
   assert.equal(isTestRunnerCommand('npm install'), false);
+});
+
+test('the sentence names the script, not npm\'s short verb', () => {
+  // `npm r build` is `npm run build`, so it read "ran the build script" -- not
+  // "ran the r script", which named the verb instead of what ran.
+  assert.equal(describeCommand('npm r test'), 'ran the test script');
+  assert.equal(describeCommand('npm rum test'), 'ran the test script');
+  assert.equal(describeCommand('npm r build'), 'ran the build script');
+  assert.equal(describeCommand('npm run build'), 'ran the build script');
 });
