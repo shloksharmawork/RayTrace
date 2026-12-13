@@ -399,3 +399,15 @@ test('RT-BUG-074: session:<prefix>* matches session_id and session_external pref
   assert.equal(store.search({ q: 'kind:turn -session:rtp-alpha-*' }).total, 3);
   assert.equal(store.search({ q: 'kind:turn session:ext-alpha-*' }).total, 2);
 }));
+
+test('command groups use the first word across spaces and tabs', () => withStore((store) => {
+  const commands = ['npm test', 'npm\ttest', 'npm  \t test', '\t npm test', '', 'git'];
+  store.recordExchange(exchange('words', [PROMPT], commands.map((cmd, i) => ({
+    ...CALL, call_id: 'word_' + i, arguments: JSON.stringify({ cmd }),
+  }))));
+  const stats = store.search({ q: 'kind:call | stats count by command' });
+  assert.deepEqual(Object.fromEntries(stats.rows.map(r => [r.key, r.value])), { npm: 4, git: 1, '(none)': 1 });
+  const chart = store.search({ q: 'kind:call | timechart count by command' });
+  assert.deepEqual(Object.fromEntries(chart.series.map((name, i) => [name, chart.rows[0][chart.seriesKeys[i]]])),
+    { npm: 4, git: 1, '(none)': 1 });
+}));

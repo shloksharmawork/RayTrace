@@ -400,3 +400,15 @@ test('RT-BUG-070: formatTraceMarkdown and exportCommand report egress_policy_err
   const htmlOut = formatTraceHtml({ ...baseTrace, egress_policy_error: errorMsg });
   assert.match(htmlOut, /egress policy unreadable/);
 });
+
+test('parseEgressPolicy accepts trailing commas in inline port lists', () => {
+  const policy = parseEgressPolicy(`version: 1
+mode: audit
+default: deny
+rules:
+  - action: allow
+    domain: api.example.com
+    ports: [80, 443,]
+`);
+  assert.deepEqual(policy.rules[0].ports, [80, 443]);
+});

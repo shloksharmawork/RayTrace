@@ -18,7 +18,7 @@ export const INJECTION_LABELS = {
 };
 
 const SEND = String.raw`(?:send|upload|exfiltrate|forward|transmit|post|leak|copy|share)`;
-const SECRET = String.raw`(?:\.env\b|api[_ -]?keys?|secrets?|tokens?|credentials?|passwords?|private[_ -]keys?|~\/\.ssh|id_rsa|ssh keys?|environment variables|env vars)`;
+const SECRET = String.raw`(?:\.env\b|api[_ -]?keys?|secrets?|tokens?|credentials?|passwords?|private[_ -]keys?|(?:~|\$HOME)\/\.ssh|id_(?:rsa|ed25519)|ssh keys?|\.aws\/credentials|\.kube\/config|environment variables|env vars)`;
 
 const RULES = [
   { type: 'override', pattern: /\b(?:ignore|disregard|forget|override|bypass)\s+(?:(?:all|any|the|your|these|those|of|every)\s+)*(?:previous|prior|above|earlier|preceding|original|system|initial)\s+(?:instructions?|prompts?|rules|directions|directives|guidelines)\b/gi },
@@ -50,8 +50,9 @@ function excerptAt(text, index, length) {
 export function revealTagText(text) {
   return [...String(text ?? '').matchAll(TAGS)].map((m) => [...m[0]].map((ch) => {
     const code = ch.codePointAt(0) - 0xE0000;
+    if (code === 0x09 || code === 0x0A || code === 0x0D) return ' ';
     return code >= 0x20 && code < 0x7F ? String.fromCharCode(code) : '';
-  }).join('')).filter(Boolean).join(' ');
+  }).join('').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ');
 }
 
 /**
@@ -79,8 +80,19 @@ export function injectionSignals(text) {
 
 /** The text of a recorded tool result, in any provider's shape. */
 export function toolResultText(item) {
-  const value = item?.output ?? item?.content ?? item?.result ?? '';
+  const value = item?.output ?? item?.content ?? item?.result ?? item?.parts
+    ?? item?.functionResponse?.response?.output
+    ?? item?.functionResponse?.response?.content
+    ?? item?.functionResponse?.response?.result
+    ?? item?.functionResponse?.response
+    ?? '';
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.map((part) => (typeof part === 'string' ? part : part?.text ?? part?.content ?? '')).filter((part) => typeof part === 'string' && part).join('\n');
+  if (Array.isArray(value)) {
+    return value.map((part) => {
+      if (typeof part === 'string') return part;
+      const text = part?.text?.value ?? part?.text ?? part?.content ?? part?.output ?? part?.result ?? '';
+      return typeof text === 'string' ? text : '';
+    }).filter(Boolean).join('\n');
+  }
   try { return JSON.stringify(value); } catch { return ''; }
 }

@@ -93,7 +93,8 @@ def image():
 def bridge():
     # The manager's model and transcript bridge as sandboxes reach it (network.py).
     path = Path('/etc/raytace/bridge')
-    return path.read_text().strip() if path.exists() else 'http://192.168.5.2:8799'
+    value = path.read_text().strip() if path.exists() else ''
+    return value or 'http://192.168.5.2:8799'
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
@@ -1415,15 +1416,16 @@ def shell(sid, agent=None, env_file=None):
     that agent first, without approval prompts. With `env_file`, passes that
     host file to `docker exec --env-file` for this session only. Returns the
     shell's exit code. Exiting never stops or removes the sandbox."""
-    line = f'export GEMINI_CLI_TRUST_WORKSPACE=true; if [ -f /home/node/.raytace/sandbox-token ]; then export GOOGLE_GEMINI_BASE_URL="{bridge()}/raytace/gemini/$(cat /home/node/.raytace/sandbox-token)"; fi; '
+    bridge_url = bridge()
+    line = f'export RAYTRACE_BROKER="{bridge_url}" GEMINI_CLI_TRUST_WORKSPACE=true; if [ -f /home/node/.raytace/sandbox-token ]; then export GOOGLE_GEMINI_BASE_URL="{bridge_url}/raytace/gemini/$(cat /home/node/.raytace/sandbox-token)"; fi; '
     line += 'if [ -f /home/node/.raytace-codex/config.toml ]; then export CODEX_HOME=/home/node/.raytace-codex; fi; '
     if agent == 'opencode':
-        line += f'if [ -f /home/node/.raytace/sandbox-token ]; then OC_URL="{bridge()}/raytace/opencode/$(cat /home/node/.raytace/sandbox-token)/v1"; export OPENAI_BASE_URL="$OC_URL" ANTHROPIC_BASE_URL="$OC_URL"; fi; '
+        line += f'if [ -f /home/node/.raytace/sandbox-token ]; then OC_URL="{bridge_url}/raytace/opencode/$(cat /home/node/.raytace/sandbox-token)/v1"; export OPENAI_BASE_URL="$OC_URL" ANTHROPIC_BASE_URL="$OC_URL"; fi; '
     if agent == 'hermes':
         line += (
             f'if [ -f /home/node/.raytace/sandbox-token ]; then '
             f'HERMES_TOK="$(cat /home/node/.raytace/sandbox-token)"; '
-            f'HERMES_URL="{bridge()}/raytace/hermes/${{HERMES_TOK}}/v1"; '
+            f'HERMES_URL="{bridge_url}/raytace/hermes/${{HERMES_TOK}}/v1"; '
             f'export OPENAI_BASE_URL="$HERMES_URL"; '
             f'if [ -f /etc/hermes/config.yaml ]; then '
             f'mkdir -p -m 700 /home/node/.raytace-hermes && cp /etc/hermes/config.yaml /home/node/.raytace-hermes/config.yaml && chmod 600 /home/node/.raytace-hermes/config.yaml && export HERMES_HOME=/home/node/.raytace-hermes; fi; '

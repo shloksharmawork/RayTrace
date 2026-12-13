@@ -167,3 +167,26 @@ test('normalizeGeminiExchange and requestMetrics handle JSON-array streamGenerat
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('normalizeGeminiExchange maps finishReason MAX_TOKENS to incomplete and SAFETY/error to failed', () => {
+  const truncated = normalizeGeminiExchange({
+    span_id: 'ex_max',
+    provider: 'gemini',
+    response: { payload: { candidates: [{ content: { parts: [{ text: 'partial' }] }, finishReason: 'MAX_TOKENS' }] } },
+  });
+  assert.equal(truncated.response.payload.status, 'incomplete');
+
+  const blocked = normalizeGeminiExchange({
+    span_id: 'ex_safety',
+    provider: 'gemini',
+    response: { payload: [{ candidates: [{ content: { parts: [] }, finishReason: 'SAFETY' }] }] },
+  });
+  assert.equal(blocked.response.payload.status, 'failed');
+
+  const streamErr = normalizeGeminiExchange({
+    span_id: 'ex_err',
+    provider: 'gemini',
+    response: { payload: { events: [{ error: { message: 'stream aborted' } }] } },
+  });
+  assert.equal(streamErr.response.payload.status, 'failed');
+});

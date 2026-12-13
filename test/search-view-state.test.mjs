@@ -1,5 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+
+test('optional signature failures do not hide search results', async () => {
+  const { optionalSignatures } = await import('../dashboard/app/search-state.ts');
+  const result = { total: 1 };
+  for (const request of [
+    () => Promise.reject(new Error('offline')),
+    () => Promise.resolve(new Response('unavailable', { status: 503 })),
+    () => Promise.resolve(new Response('invalid JSON', { status: 200 })),
+  ]) {
+    const [search, signatures] = await Promise.all([Promise.resolve(result), optionalSignatures(request())]);
+    assert.equal(search, result);
+    assert.equal(signatures, null);
+  }
+  assert.deepEqual(await optionalSignatures(Promise.resolve(Response.json({ signatures: ['ok'] }))), { signatures: ['ok'] });
+  const aborted = new DOMException('Aborted', 'AbortError');
+  await assert.rejects(optionalSignatures(Promise.reject(aborted)), { name: 'AbortError' });
+});
 import { readFileSync } from 'node:fs';
 
 test('RT-BUG-016: SearchView keeps selected range and resets offset when clearing custom zoom', async () => {
@@ -51,6 +68,21 @@ test('RT-BUG-016: SearchView keeps selected range and resets offset when clearin
   assert.match(searchViewSource, /AbortController/);
 });
 
+test('whole-day buckets retain their UTC date west of Greenwich', async () => {
+  const { bucketLabel } = await import('../dashboard/app/search-state.ts');
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'America/Los_Angeles';
+    const start = Date.UTC(2026, 11, 8);
+    const date = new Date(start).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    for (const days of [1, 7]) assert.equal(bucketLabel(start, days * 86_400_000), date + ' UTC');
+    assert.notEqual(bucketLabel(start, 3_600_000), bucketLabel(start + 3_600_000, 3_600_000));
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
 test('SearchView withFilter strips field aliases and bare failed tokens while keeping pipes', async () => {
   const { withFilter, bucketLabel } = await import('../dashboard/app/search-state.ts');
 
@@ -62,6 +94,11 @@ test('SearchView withFilter strips field aliases and bare failed tokens while ke
   assert.equal(withFilter('-failed tool:Bash', 'outcome', 'ok'), 'tool:Bash outcome:ok');
   assert.equal(withFilter('-failure -status:ok model:gpt-5', 'outcome', 'failed'), 'model:gpt-5 outcome:failed');
   assert.equal(withFilter('exit:127 | stats count by tool', 'exit_code', '1'), 'exit_code:1 | stats count by tool');
+  assert.equal(withFilter('outcome:failed', 'status', 'ok'), 'status:ok');
+  assert.equal(withFilter('failed tool:Bash', 'status', 'ok'), 'tool:Bash status:ok');
+  assert.equal(withFilter('exit_code:1', 'exit', '0'), 'exit:0');
+  assert.equal(withFilter('http_status:500', 'http', '200'), 'http:200');
+  assert.equal(withFilter('signature:abc', 'sig', 'xyz'), 'sig:xyz');
 
   const t1 = Date.UTC(2026, 11, 10, 9, 0);
   const t2 = Date.UTC(2026, 11, 10, 15, 0);
@@ -132,4 +169,25 @@ test('SearchView facet output retains the backend phrase and replaces only real 
   assert.deepEqual(after.filters, [{ field: 'outcome', value: 'ok', negated: false }]);
   assert.deepEqual(after.pipe, before.pipe);
   assert.deepEqual(after.errors, []);
+});
+
+test('histogram zoom stays inside the window used to count the displayed bucket', async () => {
+  const { createSearchState, zoomToBucket } = await import('../dashboard/app/search-state.ts');
+  const state = createSearchState('kind:call');
+  const bounds = { from: 15, to: 125 };
+  assert.deepEqual(zoomToBucket(state, 0, 60, bounds).custom, { from: 15, to: 59 });
+  assert.deepEqual(zoomToBucket(state, 60, 60, bounds).custom, { from: 60, to: 119 });
+  assert.deepEqual(zoomToBucket(state, 120, 60, bounds).custom, { from: 120, to: 125 });
+  assert.deepEqual(zoomToBucket(state, 0, 60, { from: null, to: null }).custom, { from: 0, to: 59 });
+});
+
+test('search chart positions retain gaps between nonempty time buckets', async () => {
+  const { bucketCoordinates } = await import('../dashboard/app/search-state.ts');
+  const day = 86_400_000;
+  const first = Date.UTC(2026, 11, 7);
+  const { slot, centers } = bucketCoordinates([first, first + day, first + 5 * day], day, 600);
+  assert.equal(slot, 100);
+  assert.deepEqual(centers, [50, 150, 550]);
+  assert.deepEqual(bucketCoordinates([first], day, 600), { slot: 600, centers: [300] });
+  assert.deepEqual(bucketCoordinates([], day, 600), { slot: 600, centers: [] });
 });

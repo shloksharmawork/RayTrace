@@ -102,3 +102,8 @@ test('env profile inputs preserve special variable names when serialized', () =>
     assert.deepEqual(JSON.parse(JSON.stringify({ ...vars })), JSON.parse('{"__proto__":"last","constructor":"ok"}'));
   }
 });
+
+test('parseVarPairs rejects whitespace-only keys without echoing the secret value', () => {
+  const secret = 'sk_live_secret_value';
+  assert.throws(() => parseVarPairs([`   =${secret}`]), (err) => /Invalid --var/.test(err.message) && !err.message.includes(secret));
+});

@@ -27,8 +27,13 @@ function parseIntFlag(raw, name, { fallback, min = 0, max = 200 }) {
   return n;
 }
 
+function formatSearchBoundary(ms, original) {
+  const date = new Date(ms);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : String(original).trim();
+}
+
 function parseDateBound(raw, name, upper) {
-  if (raw === undefined || raw === null || raw === '') return null;
+  if (raw === undefined || raw === null) return null;
   const text = String(raw).trim();
   const ms = /^\d+$/.test(text) ? Number(text) : Date.parse(text);
   // Date.parse normalizes impossible dates such as February 30 to March 2.
@@ -43,9 +48,9 @@ function parseDateBound(raw, name, upper) {
 
 /** Resolves a local sandbox name or id to its session id; unknown refs pass through for raw session matching. */
 export function resolveSandboxRef(ref, boxes = registry()) {
-  if (!ref) return null;
+  if (ref == null) return null;
   const clean = String(ref).trim();
-  if (!clean) return null;
+  if (!clean) throw new TracesUsageError('Invalid --sandbox: provide a sandbox name or id.');
   if (boxes[clean]) return clean;
   const matched = Object.keys(boxes).find((id) => boxes[id]?.name === clean);
   return matched ?? clean;
@@ -262,8 +267,8 @@ export function searchCommand(query = '', {
       const nextOffset = boundedOffset + page.length;
       const parts = ['--signatures', '--offset', String(nextOffset)];
       if (sandbox) parts.push('--sandbox', sandbox);
-      if (from) parts.push('--from', from);
-      if (to) parts.push('--to', to);
+      if (fromMs != null) parts.push('--from', formatSearchBoundary(fromMs, from));
+      if (toMs != null) parts.push('--to', formatSearchBoundary(toMs, to));
       if (limit != null) parts.push('--limit', String(boundedLimit));
       console.log(`\n(next page: ${parts.join(' ')})`);
     }
@@ -289,8 +294,12 @@ export function searchCommand(query = '', {
   }
 
   const { summary, hits, total } = result;
-  if (!hits.length) { console.log('No matching events.'); return result; }
+  if (!total) { console.log('No matching events.'); return result; }
   console.log(`Matches: ${total}  (failed: ${summary.failed}, mismatched: ${summary.mismatched}, http errors: ${summary.http_errors})\n`);
+  if (!hits.length) {
+    console.log('No events on this page. Use a smaller --offset.');
+    return result;
+  }
   for (const hit of hits) {
     const outcomeMismatch = hit.outcome_reported !== 'unknown' && hit.outcome_observed !== 'unknown' && hit.outcome_reported !== hit.outcome_observed;
     // The exit code can agree while the agent was told a different run time

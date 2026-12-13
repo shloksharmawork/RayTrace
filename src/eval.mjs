@@ -20,7 +20,7 @@ export const EVAL_SCHEMA_VERSION = '1.0.0';
 export const CLAIM_LABELS = ['verified', 'contradicted', 'unverified'];
 
 function parseSinceMs(raw) {
-  if (raw === undefined || raw === null || raw === '') return null;
+  if (raw === undefined || raw === null) return null;
   const text = String(raw).trim(), ms = /^\d+$/.test(text) ? Number(text) : Date.parse(text);
   const isoDay = /^(\d{4}-\d{2}-\d{2})(?:$|[Tt ])/u.exec(text)?.[1];
   const dayMs = isoDay == null ? null : Date.parse(`${isoDay}T00:00:00Z`);
@@ -188,7 +188,8 @@ export function buildDatasetCard(records, { traces = 0 } = {}) {
  * they can never disagree about which traces or which labels they looked at. */
 async function loadLabeled({ since = null, provider = null } = {}, deps = {}) {
   const sinceMs = parseSinceMs(since);
-  const providerFilter = provider ? String(provider).trim().toLowerCase() : null;
+  const providerFilter = provider == null ? null : String(provider).trim().toLowerCase();
+  if (providerFilter === '') throw new Error('Invalid --provider: value must not be empty.');
   const redaction = redactionSettings(deps.env ?? process.env);
   for (const warning of redaction.warnings) (deps.warn ?? console.error)(`[raytace] ${warning}`);
   const redactor = createRedactor(redaction.options);
@@ -329,8 +330,8 @@ export async function evalRunCommand({ since = null, provider = null, by = null,
   // `provider` is the API provider the recorder saw (`anthropic`, `openai`),
   // not the agent: Claude Code, OpenCode and Aider can share one provider, so
   // calling this column "agent" would label provider data as something else.
-  const cleanBy = by ? String(by).trim().toLowerCase() : null;
-  if (cleanBy && !['provider', 'model'].includes(cleanBy)) throw new Error(`Invalid --by "${by}": use provider or model.`);
+  const cleanBy = by == null ? null : String(by).trim().toLowerCase();
+  if (cleanBy !== null && !['provider', 'model'].includes(cleanBy)) throw new Error(`Invalid --by "${by}": use provider or model.`);
   const { traces, labels } = await loadLabeled({ since, provider }, deps);
   const { rows: effectiveRowsList, traceByExchange } = effectiveRows(traces, labels);
 

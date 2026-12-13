@@ -35,7 +35,7 @@ function parseScalar(raw) {
 function parseValue(raw) {
   const s = String(raw ?? '').trim();
   if (s.startsWith('[') && s.endsWith(']')) {
-    const inner = s.slice(1, -1).trim();
+    const inner = s.slice(1, -1).replace(/,\s*$/, '').trim();
     return inner ? inner.split(',').map((item) => parseScalar(item)) : [];
   }
   return parseScalar(s);

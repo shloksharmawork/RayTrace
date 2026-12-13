@@ -21,6 +21,7 @@
  * unknown line and attachment types are skipped, never guessed at.
  */
 import { createHash } from 'node:crypto';
+import { anthropicStatus } from './opencode-adapter.mjs';
 
 // Attachments that are account data or bookkeeping, not model context.
 const SKIPPED_ATTACHMENTS = new Set(['session_context', 'credential_org', 'remote_session_change', 'deferred_tools_record',
@@ -239,14 +240,15 @@ export function exchangesFromTranscript(lines, { final = false, version = null, 
     const members = [i];
     for (; next < main.length; next++) {
       const call = callOf(main[next]);
-      if (call === requestId) members.push(next);
-      else if (call) break;
+      if (requestId && call === requestId) members.push(next);
+      else if (call || !requestId) break;
     }
     if (!final && next === main.length) break;
     for (const index of members) grouped.add(index);
     const group = members.map((index) => main[index]);
 
     const last = group.at(-1).message;
+    const hasError = group.some((entry) => Boolean(entry.isApiErrorMessage || entry.error));
     const output = group.flatMap((entry, index) => (entry.message.content ?? []).map((block, part) => outputItem(block, entry.message.id, `${index}.${part}`))).filter(Boolean);
     const model = last.model ?? null;
     const startedMs = lastWrittenMs ?? toMs(line.timestamp);
@@ -269,7 +271,7 @@ export function exchangesFromTranscript(lines, { final = false, version = null, 
       request: { headers: null, bytes: null, sha256: null,
         payload: { model, ...(instructions ? { instructions } : {}), input: structuredClone(conversation) } },
       response: { status: 200, headers: null, bytes: null, sha256: null,
-        payload: { id: last.id, model, status: 'completed', stop_reason: last.stop_reason ?? null, output, usage: last.usage ?? null } },
+        payload: { id: last.id, model, status: anthropicStatus(last.stop_reason, hasError, output) ?? 'completed', stop_reason: last.stop_reason ?? null, output, usage: last.usage ?? null } },
     });
     conversation.push(...output.filter((item) => item.type !== 'reasoning'));
     lastWrittenMs = completedMs;

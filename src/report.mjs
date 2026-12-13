@@ -14,7 +14,7 @@ import { paths } from './paths.mjs';
 import { call } from './api.mjs';
 import { claimWarnings } from './claim-warnings.mjs';
 import { safeOneLine as oneLine } from './text-safe.mjs';
-import { redactStdinSecrets } from '../proxy/redact.mjs';
+import { redactCommandSecrets, redactStdinSecrets } from '../proxy/redact.mjs';
 
 const SANDBOX = /^rtp-[a-f0-9]{32}$/;
 export const MARKER = '<!-- raytrace-report -->';
@@ -56,7 +56,7 @@ const SECRETS = [
   /(?<=\bAccountKey=)[A-Za-z0-9+/]{86}==/g, // Azure storage account key; the name stays
   /(?<=[?&](?:sig|X-Amz-Signature|X-Goog-Signature)=)[A-Za-z0-9%+/_-]{20,}={0,2}/gi, // pre-signed URL signature
 ];
-const NAMED_SECRET = /((?:api[_-]?key|access[_-]?key|token|secret|password|passwd|pwd)["']?\s*[:=]\s*["']?)(?!\[REDACTED)[^\s"'&]{8,}/gi;
+const NAMED_SECRET = /((?:api[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|secret[_-]?key|token|secret|credential|credentials|bearer|password|passwd|pwd)["']?\s*[:=]\s*["']?)(?!\[REDACTED)[^\s"'&]{8,}/gi;
 // Report keeps its own strict 8+ character name=value masking for public PR
 // comments (see #318). These extend that list; they never replace it. Boundaries
 // keep `bypass=` and `PASS_RATE=` readable, and the alternatives stay flat so
@@ -69,7 +69,7 @@ const JSON_NAMED_SECRET = /(\\{0,4}"(?:(?:api[_-]?key|access[_-]?key|auth[_-]?to
 // too: `docker login -p <pw>` and `aws configure set aws_secret_access_key <key>`
 // put the value straight on the command line. A flag whose name merely starts
 // with one of these (`--password-stdin`, `--token-limit`) has no value to mask.
-const FLAG_SECRET = /(?<=^|[\s(])((?:-{1,2}(?:api[_-]?key|access[_-]?key|auth[_-]?token|token|secret|client[_-]?secret|password|passwd|pwd))\s+["']?)(?!\[REDACTED|\$|-|[./~])[^\s"'&]{8,}/gi;
+const FLAG_SECRET = /(?<=^|[\s(])((?:-{1,2}(?:api[_-]?key|access[_-]?key|access[_-]?token|auth[_-]?token|token|secret|client[_-]?secret|private[_-]?key|secret[_-]?key|credential|credentials|bearer|password|passwd|pwd))\s+["']?)(?!\[REDACTED|\$|-|[./~])[^\s"'&]{8,}/gi;
 // `-p` is the parents/patch flag in most tools (`mkdir -p`, `git add -p`), so a
 // spaced `-p <value>` only counts where it means a password.
 const STANDALONE_P = /(?<=^|[\s(])(-p\s+["']?)(?!\[REDACTED|\$|-|[./~])[^\s"'&]{8,}/gi;
@@ -126,11 +126,79 @@ const REGISTRY_AUTH_TOKEN = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:npm|pnpm|yarn)\s+(?:c
 const CLI_SECRET_VALUE = /((?:^|[;&|]\s*)(?:sudo\s+)?(?:gh\s+secret\s+set|gh\s+variable\s+set|redis-cli)\b[^\n;&|]*?\s(?:--body|--pass|-a)(?:=|\s)\s*["']?)(?!\[REDACTED|\$)[^\s"'&;|`]{8,}/gim;
 const URL_TOKEN_USER = /(\b[a-z][a-z0-9+.-]*:\/\/)(?!\[REDACTED|\$)[^\s:/@]{8,}(?=@)/gi;
 const URL_EMPTY_USER = /(\b[a-z][a-z0-9+.-]*:\/\/:)(?!\[REDACTED|\$)[^\s@/]{8,}(?=@)/gi;
+// `gpg --passphrase VALUE`, `ssh-keygen -N VALUE` (the passphrase of the key it
+// writes), and `htpasswd -b FILE USER VALUE`, where the password is an operand
+// rather than a flag's value. A `--passphrase-file`, an empty `-N ""` and a
+// `$VAR` take no secret.
+// Anchored on the program it belongs to and case-sensitive: `-N` is a
+// passphrase for ssh-keygen only (`ssh -N` keeps the session, `curl -N` turns
+// off buffering, `git -N` is a diff flag) and `--passphrase` is gpg's. A
+// `--passphrase-file`, an empty `-N ""` and a `$VAR` take no secret.
+const PASSPHRASE_FLAG = /((?<=^|[\s(])(?:(?:gpg|gpg2)\b[^\n;&|]*?--passphrase|ssh-keygen\b[^\n;&|]*?-N)(?:=|\s+))(?:"([^"\r\n]{8,})"|'([^'\r\n]{8,})'|((?!\[REDACTED|\$|-)[^\s"'&]{8,}))/g;
+const PASSPHRASE_CONTEXT = /(?:^|[\s(])(?:gpg2?|ssh-keygen)\b/;
+// `-b` is the flag read to its end: `[A-Za-z]*b[A-Za-z]*` also matched `-B`,
+// which is bcrypt and takes no password, so `htpasswd -c -B file deployuser`
+// masked the user name. `-bc`/`-nb` still match, `-B` and `-C` do not.
+const HTPASSWD_PASSWORD = /((?<=^|[\s(])htpasswd\b(?:\s+-[A-Za-z]+)*\s+-[A-Za-z]*b[A-Za-z]*\s+(?:[^\s"'&]+\s+)?[^\s"'&]+\s+["']?)(?!\[REDACTED|\$)[^\s"'&]{8,}/g;
+// `http -a user:password` and `ab -A user:password`: the user stays readable.
+// Anchored on the program that owns the flag and stopping at the next `;`,
+// `&&` or `|`, because `-a` is another flag everywhere else -- `docker cp -a`
+// and `rsync -a` name a path, and a `curl` later on the same line must not
+// make them look like a credential. The separator before the flag is part of
+// the captured prefix so it is put back; without that `http -a me:pw` came
+// out as `http-a me:[REDACTED]`.
+// The program name is followed by whitespace: `https` also matches a URL, so
+// `curl https://api.internal -A scraper:2.1` looked like httpie's `-a` and
+// masked the agent's version, which is evidence. `http -a` still matches.
+const TOOL_BASIC_AUTH = /((?:^|[\s(])(?:https?|ab)[ \t]+[^\n;&|]*?(?<![\w-])(?:-a|--auth|-A)[ \t]+(?:[^\s:"'@]{1,128}:))(?![\\]?["']?\[REDACTED)[^\s"'`]{1,256}/g;
+// Only where the flag means a credential: `http -a`/`--auth`, `ab -A`,
+// `smbclient -U`, `redis-cli -a`.
+const TOOL_AUTH_CONTEXT = /(?:^|[\s(])(?:https?|ab|smbclient|rpcclient|smbcacls|smbget|redis-cli)\b/;
+// `curl -b "session=…"` / `--cookie "session=…"` sends a cookie without a
+// header name. A cookie list may hold spaces (`-b "theme=dark; session=…"`),
+// so the quoted form is read to its closing quote and the unquoted form ends
+// at the first space. Both must hold a `name=value` pair: `-b cookies.txt` is
+// a file and `-b "/tmp/cookiejar"` is a path. Case-sensitive and anchored on
+// the `curl` command itself, ending at an unquoted `;`, `&&` or `|`, so another
+// program's `-b` (`git checkout -b`, `grep -B`) on the same line stays. Those
+// characters are common *inside* a header value or a URL, so a quoted string is
+// stepped over as one unit and a `\` continuation before the flag is a single
+// step; without that the command looked finished and the cookie stayed.
+const CURL_COOKIE = /(\bcurl(?:\.exe)?\b(?:\\[\s\S]|"[^"\r\n]*"|'[^'\r\n]*'|[^\\\r\n;&|"'])*?(?<![\w-])(?:-b|--cookie)(?:=|\s+))(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|([^\s"'&]*=[^\s"'&]{1,200}))/g;
+// Cloud secret stores write with a flag whose name says "value":
+// `az keyvault secret set --value`, `aws ssm put-parameter --value`,
+// `aws secretsmanager create-secret --secret-string`. The subcommand is what
+// makes the value a secret; a read (`get-parameter`, `secret show`) and a
+// `--with-decryption` leave it readable.
+const CLOUD_SECRET_WRITE = /\b(?:keyvault\s+secret\s+set|ssm\s+put-parameter|secretsmanager\s+(?:create|put)-secret)\b/i;
+// A quoted value reads to its closing quote, so `--value "correct horse
+// battery"` is masked whole and not just to the first space; an unquoted one
+// stops at the next space, a flag, a redirect or the next command.
+const CLOUD_SECRET_VALUE = /((?<=^|[\s(])(?:--value|--secret-string)(?:=|\s)\s*)(?:"([^"\r\n]{6,})"|'([^'\r\n]{6,})'|((?!\[REDACTED|--|\$|@)[^\s"'&;|<>]{6,}))/gi;
+// `dotnet user-secrets set KEY VALUE`: the key names a setting, not a secret,
+// so the value after it is missed by the name-based rule.
+// The key is exactly one word and the value is the next, so a `--project`
+// after the value cannot shift the mask onto the flag. A quoted value reads
+// to its closing quote.
+// The options come first just as often (`set --project ./src/Api KEY VALUE`),
+// so the key is looked for past any number of `--flag value` / `--flag=value`
+// pairs. Without that the path was masked and the value stayed in the comment.
+// `-{1,2}\w[\w-]*` and not `--?[\w-]+`: the latter matches `--name` two ways,
+// so a line that never resolves to a value doubles in cost per option (7 ms at
+// 36 options, 119 ms at 44 -- a report must not be a way to stall the CLI).
+// A valueless flag (`-v`, `--verbose`) must not eat the key, so the options
+// that take a value are named and the rest may only stand alone.
+const USER_SECRETS_FLAGS_WITH_VALUE = /^(?:--?project|--?p|--?id|--?configfile|--?sdk|--?runtime)$/;
+const USER_SECRETS_VALUE = /((?<=\bdotnet\s+user-secrets\s+set\s)(?:(?:-{1,2}(?!(?:v|verbose|h|help)(?![\w-]))\w[\w-]*)(?:=(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'&]+)|[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'&]+))[ \t]+|--?(?:v|verbose|h|help)[ \t]+)*(?!-)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'&]+)[ \t]+)(?:"([^"\r\n]{8,})"|'([^'\r\n]{8,})'|((?!\[REDACTED|\$)[^\s"'&;|<>]{8,}))/gi;
 
 /** The text with anything that looks like a secret replaced, and how many were. */
 export function redactSecrets(text) {
+  // First the stored trace's per-command rules (a program's own password flag,
+  // a secret given as an operand), so the report never shows a command's
+  // secret that the trace hides. They write the report's own marker, and the
+  // patterns below skip anything already `[REDACTED`.
   let count = 0;
-  let out = String(text ?? '');
+  let out = redactCommandSecrets(String(text ?? ''), () => { count += 1; }, '[REDACTED]');
   for (const pattern of SECRETS) out = out.replace(pattern, () => { count += 1; return '[REDACTED]'; });
   out = out.replace(NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(FLAG_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
@@ -152,10 +220,50 @@ export function redactSecrets(text) {
     count += 1;
     return `${prefix}[REDACTED]`;
   });
+  if (CLOUD_SECRET_WRITE.test(out)) {
+    out = out.replace(CLOUD_SECRET_VALUE, (match, prefix, double, single, bare) => {
+      const value = double ?? single ?? bare;
+      // A reference, a file operand or a flag is not the secret itself.
+      if (!value || /^[\[\]$@]/.test(value)) return match;
+      count += 1;
+      return `${prefix}[REDACTED]`;
+    });
+  }
+  out = out.replace(USER_SECRETS_VALUE, (match, prefix, double, single, bare) => {
+    const value = double ?? single ?? bare;
+    if (!value) return match;
+    count += 1;
+    return `${prefix}[REDACTED]`;
+  });
   out = out.replace(SMB_PASSWORD, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  out = out.replace(CURL_COOKIE, (match, prefix, double, single, bare) => {
+    const value = double ?? single ?? bare ?? '';
+    // The quoted forms carry a path too, so the `=` test is what separates a
+    // cookie from a jar; a `$VAR` is a reference.
+    if (!/[^=\s;]=[^=\s;]/.test(value)) return match;
+    if (value.endsWith('.txt') || value.endsWith('.jar')) return match;
+    if (value[0] === '$' || value.startsWith('[REDACTED')) return match;
+    count += 1;
+    return `${prefix}[REDACTED]`;
+  });
   out = out.replace(EXTENDED_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(JSON_NAMED_SECRET, (_, name) => { count += 1; return `${name}[REDACTED]`; });
   out = out.replace(AUTH_HEADER, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  if (PASSPHRASE_CONTEXT.test(out)) {
+    out = out.replace(PASSPHRASE_FLAG, (match, prefix, double, single, bare) => {
+      // `--passphrase=`/= takes its value gluid to the flag and may quote it;
+      // a value with a space reads to its closing quote.
+      if (!(double ?? single ?? bare)) return match;
+      // A quoted `"$GPG_PASS"` is a shell reference, not the passphrase.
+      if (/^"?\$/.test((double ?? single ?? bare).trim())) return match;
+      count += 1;
+      return `${prefix}[REDACTED]`;
+    });
+  }
+  out = out.replace(HTPASSWD_PASSWORD, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  if (TOOL_AUTH_CONTEXT.test(out)) {
+    out = out.replace(TOOL_BASIC_AUTH, (_, prefix) => { count += 1; return `${prefix}[REDACTED]`; });
+  }
   out = out.replace(COOKIE_SECRET, (match, prefix, value) => {
     if (/\[REDACTED/.test(value) || !/[^=\s;]=[^=\s;]/.test(value)) return match;
     count += 1;
@@ -338,7 +446,11 @@ export function formatReport(trace, { link = null, linkNote = null } = {}) {
     lines.push('| Exit | Command |', '| --- | --- |');
     // Failures first: they are what a reviewer needs.
     const ordered = [...commands.filter((c) => c.failed), ...commands.filter((c) => !c.failed)];
-    for (const c of ordered.slice(0, MAX_COMMANDS)) lines.push(`| ${c.label} | ${cell(oneLine(redact(c.text), COMMAND_CHARS))} |`);
+    for (const c of ordered.slice(0, MAX_COMMANDS)) {
+      // Keep command boundaries and quoted newlines visible inside a single Markdown row.
+      const command = redact(c.text).replace(/\r?\n/g, '␊');
+      lines.push(`| ${c.label} | ${cell(oneLine(command, COMMAND_CHARS))} |`);
+    }
     if (commands.length > MAX_COMMANDS) lines.push('', `…and ${commands.length - MAX_COMMANDS} more commands.`);
     lines.push('');
   } else lines.push('No commands were run.', '');

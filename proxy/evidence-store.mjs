@@ -228,7 +228,7 @@ export function openEvidenceStore(file, { readOnly = false, redaction = {} } = {
       id: `call:${callPk}`, kind: 'call', ts_ms: row.proposed_at_ms ?? row.completed_at_ms ?? row.started_at_ms,
       session_id: row.session_id, session_external: row.external_session_id, turn_id: row.turn_id,
       exchange_id: row.exchange_id, call_id: callPk, external_call_id: row.external_call_id,
-      output_index: row.output_index, agent: row.agent_name, model: row.model, provider: row.provider,
+      output_index: row.output_index, agent: exchangeAgent(row), model: row.model, provider: row.provider,
       tool_name: row.tool_name, category: callCategory(row.tool_name, args)?.category ?? null,
       outcome, outcome_reported: reported, outcome_observed: observed,
       reported_check: proc?.reported_check ?? null, exit_code: exitCode, http_status: row.http_status,
@@ -257,7 +257,7 @@ export function openEvidenceStore(file, { readOnly = false, redaction = {} } = {
     putSearchEvent({
       id: `turn:${turnId}`, kind: 'turn', ts_ms: row.started_at_ms,
       session_id: row.session_id, session_external: row.external_session_id, turn_id: turnId,
-      exchange_id: row.exchange_id, agent: row.agent_name, model: row.model, provider: row.provider,
+      exchange_id: row.exchange_id, agent: exchangeAgent(row), model: row.model, provider: row.provider,
       outcome, outcome_reported: 'unknown', outcome_observed: 'unknown', http_status: row.http_status,
       prompt_text: clipText(payloadToText(getPayload(row.user_prompt_sha)), 16_000) || null,
       result_text: clipText(payloadToText(getPayload(row.final_response_sha)), 16_000) || null,
@@ -295,6 +295,12 @@ export function openEvidenceStore(file, { readOnly = false, redaction = {} } = {
   }
 
   function backfillSearchIndex() {
+    // Repair only derived entries that inherited the sandbox's first agent.
+    for (const provider of ['claude-code', 'codex']) {
+      const agent = exchangeAgent({ provider });
+      q("UPDATE search_events SET agent = ? WHERE provider = ? AND kind IN ('call','turn') AND agent IS NOT ?")
+        .run(agent, provider, agent);
+    }
     const missing = (sql) => q(sql).all();
     const calls = missing(`SELECT c.id FROM agent_tool_calls c WHERE NOT EXISTS (SELECT 1 FROM search_events se WHERE se.id = 'call:' || c.id)`);
     const turns = missing(`SELECT t.id FROM agent_turns t WHERE NOT EXISTS (SELECT 1 FROM search_events se WHERE se.id = 'turn:' || t.id)`);
@@ -309,12 +315,15 @@ export function openEvidenceStore(file, { readOnly = false, redaction = {} } = {
   }
 
   // ---------------------------------------------------------- which agent
-  // The dataset export has to slice by agent (Claude Code, OpenCode, Aider),
-  // and the request's User-Agent is the only place an agent names itself. It
-  // was being dropped at insert time, leaving the column null for every
-  // session, so `raytrace export --dataset --agent <name>` had nothing to
-  // filter on.
-  //
+  // A sandbox session can contain both transcript and hook exchanges.
+  // These internal providers identify their agent even without HTTP headers.
+  function exchangeAgent(row) {
+    if (row.provider === 'claude-code') return 'Claude Code';
+    if (row.provider === 'codex') return 'Codex';
+    return row.agent_name ?? null;
+  }
+
+  // For HTTP captures use the User-Agent, never the model provider.
   // This is an allowlist, and anything unmatched stays null. A denylist cannot
   // work here: the official SDKs ship as `Anthropic/JS 0.68.0`,
   // `OpenAI/Python 1.40.0`, `Go-http-client/1.1`, and every new SDK or HTTP
@@ -470,7 +479,7 @@ export function openEvidenceStore(file, { readOnly = false, redaction = {} } = {
       // The agent that ran this session (Claude Code, OpenCode, Aider...). The
       // dataset export needs it to filter by agent, which is a different
       // question from which API provider answered (#174).
-      agent: record.agent_name ?? null,
+      agent: exchangeAgent(record),
       // A trace is a turn: one prompt and everything the agent did for it.
       trace_id: record.turn_id, promptTitle: record.user_prompt_sha ? getPayload(record.user_prompt_sha) : null,
       turn_status: record.turn_status ?? null,

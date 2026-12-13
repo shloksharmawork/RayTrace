@@ -15,6 +15,21 @@ test('dataset labels activity-confirmed calls as executed without inventing a re
   assert.equal(record.labels.succeeded, null);
 });
 
+test('dataset export rejects a blank trace ID instead of silently exporting every trace', async () => {
+  const traces = ['turn-one', 'turn-two'].map((id) => ({
+    id,
+    startedAt: '2026-12-13T00:00:00Z',
+    events: [],
+    callVerifications: [{ call_id: `${id}-call`, exchange_id: `${id}-exchange`, name: 'Bash', kind: 'command', status: 'completed', exit_code: 0 }],
+  }));
+  const written = [];
+  await assert.rejects(
+    exportDatasetCommand({ traceId: '   ' }, { traces, env: {}, stdout: { write: (text) => written.push(text) } }),
+    /Invalid trace ID: value must not be empty/,
+  );
+  assert.deepEqual(written, [], 'a rejected request must not write any dataset records');
+});
+
 test('dataset export preserves execution from recorded network activity without a process join', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'raytrace-ds-activity-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -144,8 +159,8 @@ test('raytrace export --dataset accepts case-insensitive --format JSONL and reje
   }
 });
 
-test('dataset export rejects impossible calendar dates in --since', async () => {
-  for (const since of ['2026-02-30', '2026-02-30T12:00:00Z']) {
+test('dataset export rejects blank and impossible calendar dates in --since', async () => {
+  for (const since of ['', ' ', '2026-02-30', '2026-02-30T12:00:00Z']) {
     await assert.rejects(() => exportDatasetCommand({ since }, { traces: [] }), /Invalid --since/);
   }
   for (const since of ['2024-02-29', '2024-02-29T12:00:00Z', '0']) {
@@ -396,4 +411,13 @@ test('dataset export with --output creates an empty file and prints a stderr not
   await exportDatasetCommand({ output: outPath }, { traces: [], env: {}, stderr: { write: (chunk) => { errOut += chunk; } } });
   assert.ok(existsSync(outPath), 'an empty file is written even when no records matched');
   assert.match(errOut, /0 records matched/, 'stderr reports 0 records matched');
+});
+
+test('dataset export rejects explicit blank provider and agent selectors', async () => {
+  for (const option of ['provider', 'agent']) {
+    for (const value of ['', ' \t ']) {
+      await assert.rejects(exportDatasetCommand({ [option]: value }, { traces: [] }),
+        new RegExp(`Invalid --${option}`));
+    }
+  }
 });

@@ -238,6 +238,25 @@ export function formatTraceMarkdown(trace) {
     if (tooBig.size) lines.push(`- Too big to diff: ${[...tooBig].map(inlineCode).join(', ')}`);
     lines.push('');
   }
+  const seenFileViolations = new Set();
+  const fileViolations = [];
+  for (const call of calls) {
+    for (const violation of call.file_violations ?? []) {
+      if (!violation || (violation.action !== 'warn' && violation.action !== 'deny')) continue;
+      const key = `${violation.action}\0${violation.canonical_path ?? violation.path}\0${violation.rule ?? ''}`;
+      if (seenFileViolations.has(key)) continue;
+      seenFileViolations.add(key);
+      fileViolations.push(violation);
+    }
+  }
+  if (fileViolations.length) {
+    lines.push('## File policy', '');
+    for (const v of fileViolations) {
+      const tag = v.action === 'deny' ? 'denied by file policy' : 'file policy warning';
+      lines.push(`- ${inlineCode(v.canonical_path ?? v.path)} — **${tag}**${v.rule ? ` (${inlineCode(v.rule)})` : ''}${v.reason ? ` · ${escapeHtml(v.reason)}` : ''}`);
+    }
+    lines.push('');
+  }
   const destinations = [...new Set((trace.callVerifications ?? []).flatMap((call) => call.network ?? []))].sort();
   const deniedDestinations = new Set(trace.egress_policy?.denied ?? []);
   if (destinations.length || trace.egress_policy_error) {

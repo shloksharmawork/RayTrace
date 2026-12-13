@@ -299,7 +299,9 @@ function splitShell(text, lonePipe = false) {
     const pair = text.slice(i, i + 2);
     if (!lonePipe && (pair === '&&' || pair === '||')) { parts.push(part); part = ''; i += 1; continue; }
     if (!lonePipe && (char === ';' || char === '\n')) { parts.push(part); part = ''; continue; }
-    if (lonePipe && char === '|' && pair !== '||') { parts.push(part); part = ''; continue; }
+    // `>|` is the noclobber override, not a pipe: the `|` belongs to the
+    // redirect and the file name follows it.
+    if (lonePipe && char === '|' && pair !== '||' && part.at(-1) !== '>') { parts.push(part); part = ''; continue; }
     part += char;
   }
   parts.push(part);
@@ -309,6 +311,7 @@ function splitShell(text, lonePipe = false) {
 /** `grep`/`rg` in words: the actual text searched for, and where. The bare
  * phrase "a pattern" is never an answer -- it tells the reader nothing. */
 function describeSearch(words) {
+  const cmd = words[0];
   const args = words.slice(1);
   if (args.includes('--files')) {
     const where = args.find((arg) => !arg.startsWith('-'));
@@ -328,8 +331,19 @@ function describeSearch(words) {
     if (pattern == null) pattern = arg; else places.push(arg);
   }
   if (!pattern) return 'searched the contents of files';
-  const onlyNames = args.some((arg) => arg === '-l' || arg === '--files-with-matches' || /^-[a-z]*l/.test(arg));
+  const onlyNames = args.some((arg) => arg === '-l' || arg === '--files-with-matches' || /^-[A-Za-z]*l/.test(arg));
+  // `-v` / `--invert-match` selects lines that do NOT match, so "searched for X" is wrong.
+  const inverted = args.some((arg) => arg === '-v' || arg === '--invert-match' || /^-[A-Za-z]*v[A-Za-z]*$/.test(arg));
   const where = places.length ? ` in ${places.map(shortPath).slice(0, 2).join(', ')}` : '';
+  if (inverted) return `${onlyNames ? 'found which files have lines not matching' : 'looked for lines not matching'} "${clip(pattern, 40)}"${where}`;
+  // `-L` / `--files-without-match` selects files that do NOT contain the
+  // pattern (the complement of `-l`). "searched for" is wrong in direction
+  // and granularity: it produced a file list, and they lack the pattern.
+  // Note: `rg -L` means --follow (symlinks), not --files-without-match, so
+  // restrict the short flag to the grep family only.
+  const isRg = cmd === 'rg';
+  const noMatch = args.some((arg) => arg === '--files-without-match' || (!isRg && (arg === '-L' || /^-[A-Za-z]*L[A-Za-z]*$/.test(arg))));
+  if (noMatch) return `found which files do not contain "${clip(pattern, 40)}"${where}`;
   return `${onlyNames ? 'found which files mention' : 'searched for'} "${clip(pattern, 40)}"${where}`;
 }
 
@@ -458,6 +472,58 @@ function bareWords(args, prog) {
 }
 
 /**
+/** The clause with its output redirections removed: `2>/dev/null`, `>f`,
+ * `>>f`, `<f`. Only a redirection the shell would act on is dropped -- a `>`
+ * inside a quoted run is text the command reads or prints, so it stays:
+ * `echo "a > b"` prints `a > b`, and `grep "a > b" src/` searches for it. */
+function stripRedirections(clause) {
+  let out = ''; let quote = null;
+  for (let i = 0; i < clause.length; i += 1) {
+    const char = clause[i];
+    if (quote) { out += char; if (char === quote) quote = null; continue; }
+    // A backslash outside single quotes escapes the next character, so the `'`
+    // in `don\'t` is text and does not open a quoted run. Inside single
+    // quotes a backslash is literal, so that branch above keeps it that way.
+    if (char === '\\' && (quote === null) && i + 1 < clause.length) {
+      out += char + clause[i + 1]; i += 1; continue;
+    }
+    if (char === '"' || char === "'") { quote = char; out += char; continue; }
+    if (char !== '>' && char !== '<') { out += char; continue; }
+    // `2>&1` / `>&2`: a descriptor copy, not a file. Drop the `>&1` and the
+    // descriptor number that was already copied before it, or `cat f 2>&1`
+    // reads as `cat f 2` and the narrative invents a file called `2`.
+    const fdCopy = clause.slice(i).match(/^>&?\d+(?=\s|$)/);
+    if (fdCopy) {
+      while (out.length && /[0-9]$/.test(out)) out = out.slice(0, -1);
+      i += fdCopy[0].length - 1;
+      continue;
+    }
+    while (out.length && /[0-9&]$/.test(out)) out = out.slice(0, -1);
+    while (i + 1 < clause.length && (clause[i + 1] === '>' || clause[i + 1] === ' ' || clause[i + 1] === '\t')) i += 1;
+    // `>|` is the noclobber override: the same redirect as `>`, one more
+    // character. Skip the `|` so the file name after it is the target that
+    // gets dropped, not left behind as an argument of `ls`.
+    if (clause[i + 1] === '|') {
+      i += 1;
+      while (i + 1 < clause.length && (clause[i + 1] === ' ' || clause[i + 1] === '\t')) i += 1;
+    }
+    i += 1;
+    let inQuote = null;
+    while (i < clause.length) {
+      const next = clause[i];
+      if (inQuote) { if (next === inQuote) inQuote = null; }
+      else if (next === '"' || next === "'") inQuote = next;
+      else if (/\s/.test(next)) break;
+      i += 1;
+    }
+    i -= 1;
+    out = out.replace(/\s+$/, '');
+    if (out.length && !/\s$/.test(out)) out += ' ';
+  }
+  return out.trim();
+}
+
+/**
  * One clause (`pwd`, `ls -la src/`) in plain English. Returns '' for shell
  * set-up that does no work of its own (`set -e`), and null when the clause
  * cannot be proved from its text. Plain words come first; the command's own
@@ -472,20 +538,42 @@ function describeClause(clause) {
       const ch = clause[i];
       if (quote) { if (ch === quote) quote = null; continue; }
       if (ch === '"' || ch === "'") { quote = ch; continue; }
-      if (ch === '>') { at = i + 1; break; }
+      if (ch !== '>') continue;
+      // `2>&1` copies a descriptor; it writes no file, and `&1` is not a name.
+      if (clause.slice(i).match(/^>&?\d+(?=\s|$)/)) continue;
+      at = i + 1; break;
     }
     if (at !== -1) {
       while (clause[at] === '>' || clause[at] === ' ' || clause[at] === '\t') at += 1;
+      // `>|` is the noclobber override: the same write as `>`, one more
+      // character, and the `|` is the operator rather than part of the name.
+      if (clause[at] === '|') at += 1;
+      while (clause[at] === ' ' || clause[at] === '\t') at += 1;
       const target = shellWordAt(clause, at);
       if (target) return `wrote ${shortPath(target)}`;
     }
   }
-  const clean = clause.replace(/\s*\d*>&\d+/g, '').replace(/\s*\d*>>?\s*\S+/g, '').replace(/\s*<\s*\S+/g, '').trim();
+  const clean = stripRedirections(clause);
   const words = shellWords(clean);
   const settings = [];
   while (words.length && /^[A-Za-z_]\w*=/.test(words[0])) settings.push(words.shift().split('=')[0]);
   if (!words.length) return settings.length ? `set the ${settings.join(', ')} environment setting${settings.length > 1 ? 's' : ''}` : null;
-  if (words[0] === 'sudo') words.shift();
+  while (words.length) {
+    const head = words[0];
+    if (head === 'sudo') {
+      words.shift();
+      while (words.length && words[0].startsWith('-')) words.splice(0, ['-u', '-g', '-C'].includes(words[0]) ? 2 : 1);
+      continue;
+    }
+    if (head === 'nohup' || head === 'time') { words.shift(); continue; }
+    if (head === 'timeout') {
+      words.shift();
+      while (words.length && words[0].startsWith('-')) words.splice(0, ['-k', '--kill-after', '-s', '--signal'].includes(words[0]) ? 2 : 1);
+      if (words.length && /^\d+(?:\.\d+)?[smhd]?$/i.test(words[0])) words.shift();
+      continue;
+    }
+    break;
+  }
   if (!words.length) return null;
   const prog = words[0].split('/').filter(Boolean).at(-1) ?? words[0];
   const args = words.slice(1);
@@ -592,7 +680,16 @@ function describeClause(clause) {
       const said = args.filter((arg) => arg !== '-n' && arg !== '-e').join(' ');
       return said ? `printed "${clip(said, 40)}"` : 'printed a blank line';
     }
-    case 'wc': return last ? `counted the ${hasFlag('w') ? 'words' : hasFlag('c') ? 'bytes' : 'lines'} in ${shortPath(last)}` : null;
+    case 'wc': {
+      if (!last) return null;
+      const what = hasFlag('w') || args.includes('--words') ? 'words'
+        : hasFlag('c') || args.includes('--bytes') ? 'bytes'
+          : hasFlag('m') || args.includes('--chars') ? 'characters'
+            : hasFlag('l') || args.includes('--lines') ? 'lines'
+              : hasFlag('L') || args.includes('--max-line-length') ? 'longest line length'
+                : 'lines, words and bytes';
+      return `counted the ${what} in ${shortPath(last)}`;
+    }
     case 'sed': return hasFlag('i') && plain.length >= 2 ? `edited ${shortPath(last)} with a find-and-replace` : null;
     case 'test': case '[': {
       const checked = args.filter((arg) => arg !== ']');
@@ -601,9 +698,15 @@ function describeClause(clause) {
     }
     case 'sleep': return first ? `waited ${first}` : null;
     case 'set': case 'shopt': case 'true': return '';
-    case 'sh': case 'bash': case 'zsh': case 'dash': {
-      const dashC = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
-      if (dashC >= 0) return args[dashC + 1] ? describeCommand(args[dashC + 1]) : null;
+    case 'sh': case 'bash': case 'zsh': case 'dash': case 'ash': case 'ksh': {
+      let i = 0;
+      while (i < args.length) {
+        const arg = args[i];
+        if (arg === '--' || !arg.startsWith('-')) break;
+        if (/^-[a-z]*c[a-z]*$/i.test(arg)) return args[i + 1] ? describeCommand(args[i + 1]) : null;
+        if (/^[-+][a-z]*o$/i.test(arg)) { i += 2; continue; }
+        i += 1;
+      }
       const file = args.find((arg) => arg.endsWith('.sh'));
       return file ? `ran the shell script ${shortPath(file)}` : null;
     }
@@ -659,12 +762,17 @@ function describeHeredoc(text) {
  * included. If any clause cannot be proved, the whole sentence is withheld.
  */
 export function describeCommand(command) {
-  // Strip the shell wrapper, then any quotes it left behind: `sh -c "npm test"`
-  // becomes `npm test`, so the rules see the command rather than the quoting.
-  let text = String(command ?? '')
-    .replace(SHELL_WRAPPER, '')
-    .replace(/^(["'])([\s\S]*)\1$/, '$2')
-    .trim();
+  const raw = String(command ?? '').trim();
+  if (!raw) return null;
+  // Strip outer `sh -c "..."` only when it wraps the whole command, so
+  // chained wrappers like `sh -c 'git status' && sh -c 'npm test'` stay split cleanly.
+  let text = raw;
+  if (SHELL_WRAPPER.test(raw) && splitShell(raw).length === 1) {
+    text = raw.replace(SHELL_WRAPPER, '').replace(/^(["'])([\s\S]*)\1$/, '$2').trim();
+  } else if (splitShell(raw).length === 1 && raw.length >= 2 && raw[0] === raw.at(-1) && (raw[0] === '"' || raw[0] === "'")) {
+    const words = shellWords(raw);
+    if (words.length === 1 && /\s/.test(words[0])) text = words[0].trim();
+  }
   if (!text) return null;
   // `for c in npm yarn pnpm; do command -v "$c" …; done`: one check, many names.
   const loop = text.match(/^for\s+\w+\s+in\s+([^;]+?)\s*;\s*do\s+command\s+-v\b/);

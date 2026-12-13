@@ -201,6 +201,10 @@ test('an overridden automatic label is counted once, not twice', async () => {
 });
 
 test('eval run refuses a --by it cannot group by', async () => {
+  for (const by of ['', '  ']) {
+    await assert.rejects(() => evalRunCommand({ by }, { traces: [], evalLabels: [] }),
+      /Invalid --by.*use provider or model/su);
+  }
   await assert.rejects(() => evalRunCommand({ by: 'sandwich' }, { traces: [], evalLabels: [] }),
     /use provider or model/u);
   // `agent` is gone on purpose: the recorder only knows the API provider.
@@ -306,4 +310,20 @@ test('eval export with --output creates an empty file and prints a stderr notice
   });
   assert.ok(existsSync(outPath), 'an empty file is written even when no records matched');
   assert.match(errOut, /0 records matched/, 'stderr reports 0 records matched');
+});
+
+test('explicit blank --since cannot silently include every recorded evaluation', async () => {
+  for (const command of [evalExportCommand, evalRunCommand]) {
+    for (const since of ['', ' ']) {
+      await assert.rejects(() => command({ since }, { traces: [], evalLabels: [], stdout: { write() {} } }), /Invalid --since/);
+    }
+  }
+});
+
+test('evaluation rejects explicit blank provider selectors', async () => {
+  for (const command of [evalExportCommand, evalRunCommand]) {
+    for (const provider of ['', ' \t ']) {
+      await assert.rejects(command({ provider }, { traces: [], evalLabels: [] }), /Invalid --provider/);
+    }
+  }
 });

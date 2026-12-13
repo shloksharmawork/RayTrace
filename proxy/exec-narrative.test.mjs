@@ -130,6 +130,27 @@ test('a search names the text it searched for, quoted or not', () => {
   assert.equal(describeCommand("find . -name '*.test.js'"), 'looked for files named *.test.js under .');
 });
 
+test('grep -v and -L correctly describe inverted and absent-match searches', () => {
+  // `-v` selects lines that do NOT match, so "searched for X" is wrong.
+  assert.equal(describeCommand('grep -v "^#" config.yml'), 'looked for lines not matching "^#" in config.yml');
+  assert.equal(describeCommand('rg --invert-match error app.log'), 'looked for lines not matching "error" in app.log');
+  // Combined short flags: -vl selects files whose contents do not match.
+  // -vl: files-with-matches on inverted output = files that have at least one non-matching line
+  assert.equal(describeCommand('grep -vl error src/'), 'found which files have lines not matching "error" in src/');
+  // `-L` / `--files-without-match` selects files that do NOT contain the pattern.
+  assert.equal(describeCommand('grep -L error app.log'), 'found which files do not contain "error" in app.log');
+  assert.equal(describeCommand('grep --files-without-match TODO src/'), 'found which files do not contain "TODO" in src/');
+  // Mixed-case clustered flags: -rL and -vE must be detected correctly.
+  assert.equal(describeCommand('grep -rL error src/'), 'found which files do not contain "error" in src/');
+  assert.equal(describeCommand('grep -vE "^#" config.yml'), 'looked for lines not matching "^#" in config.yml');
+  assert.equal(describeCommand('grep -Rv error src/'), 'looked for lines not matching "error" in src/');
+  // rg -L means --follow (symlinks), not --files-without-match; must not trigger noMatch.
+  assert.equal(describeCommand('rg -L TODO src/'), 'searched for "TODO" in src/');
+  // A plain search without -v or -L is unchanged.
+  assert.equal(describeCommand('grep error app.log'), 'searched for "error" in app.log');
+  assert.equal(describeCommand('grep -l error app.log'), 'found which files mention "error" in app.log');
+});
+
 test('an inline script is described as one, and what follows it still counts', () => {
   assert.equal(describeCommand('node -e "doSomethingUnusual()"'), 'ran an inline JavaScript script');
   assert.equal(describeCommand("cd /workspace; python3 - <<'E'\nprint(1)\nE\nnpm test 2>&1 | tail -15"),
@@ -464,4 +485,40 @@ test('a leading option is not mistaken for the script a package manager ran', ()
   assert.equal(describeCommand('npm install'), 'installed dependencies');
   assert.equal(describeCommand('npm run build'), 'ran the build script');
   assert.equal(describeCommand('npm exec vitest'), 'ran vitest (via npm exec)');
+});
+
+test('wc -m says characters and wc with no flag says lines, words and bytes', () => {
+  // `-l` is lines, `-w` words, `-c` bytes — these already worked.
+  assert.equal(describeCommand('wc -l file.txt'), 'counted the lines in file.txt');
+  assert.equal(describeCommand('wc -w file.txt'), 'counted the words in file.txt');
+  assert.equal(describeCommand('wc -c file.txt'), 'counted the bytes in file.txt');
+  // `-m` counts characters (multibyte-aware), not lines.
+  assert.equal(describeCommand('wc -m file.txt'), 'counted the characters in file.txt');
+  assert.equal(describeCommand('wc --lines file.txt'), 'counted the lines in file.txt');
+  assert.equal(describeCommand('wc --words file.txt'), 'counted the words in file.txt');
+  assert.equal(describeCommand('wc --bytes file.txt'), 'counted the bytes in file.txt');
+  assert.equal(describeCommand('wc --chars file.txt'), 'counted the characters in file.txt');
+  assert.equal(describeCommand('wc -L file.txt'), 'counted the longest line length in file.txt');
+  assert.equal(describeCommand('wc --max-line-length file.txt'), 'counted the longest line length in file.txt');
+  // No flag: wc reports all three counts; "lines" alone is misleading.
+  assert.equal(describeCommand('wc file.txt'), 'counted the lines, words and bytes in file.txt');
+});
+
+test('describeCommand unwraps sudo/timeout flags and chained inline sh/bash -c wrappers', () => {
+  assert.equal(
+    describeCommand('bash -lc "cd app && npm test" && echo done'),
+    'changed folder to app, then ran the test script, then printed "done"',
+  );
+  assert.equal(
+    describeCommand("sh -c 'git status' && sh -c 'npm test'"),
+    'checked which files have unsaved changes (git status), then ran the test script',
+  );
+  assert.equal(
+    describeCommand('sudo -E npm test'),
+    'ran the test script',
+  );
+  assert.equal(
+    describeCommand('timeout 30s bash -eo pipefail -c "pytest -q"'),
+    'ran the Python tests',
+  );
 });

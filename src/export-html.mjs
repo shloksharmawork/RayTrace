@@ -180,6 +180,29 @@ function filesSection(calls) {
   return `${rows.length ? `<table><thead><tr><th>File</th><th>Change</th><th>Lines</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : ''}${big}`;
 }
 
+function filePolicySection(calls) {
+  const seen = new Set();
+  const violations = [];
+  for (const c of calls) {
+    for (const v of c.file_violations ?? []) {
+      if (!v || (v.action !== 'warn' && v.action !== 'deny')) continue;
+      const key = `${v.action}\0${v.canonical_path ?? v.path}\0${v.rule ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      violations.push(v);
+    }
+  }
+  if (!violations.length) return '';
+  const items = violations.map((v) => {
+    const label = v.action === 'deny' ? 'denied by file policy' : 'file policy warning';
+    const cls = v.action === 'deny' ? 'failed' : 'neutral';
+    const rule = v.rule ? ` <span class="muted">(${escapeHtml(v.rule)})</span>` : '';
+    const reason = v.reason ? ` — ${escapeHtml(v.reason)}` : '';
+    return `<li><code>${escapeHtml(v.canonical_path ?? v.path)}</code> ${badge(label, cls)}${rule}${reason}</li>`;
+  }).join('');
+  return `<h2>File policy</h2><ul class="plain">${items}</ul>`;
+}
+
 function networkSection(calls, egressPolicy = null, egressError = null) {
   const unreadable = egressError
     ? `<p class="muted">${badge('egress policy unreadable', 'failed')} This run was not judged against any egress policy. <code>${escapeHtml(egressError)}</code></p>`
@@ -263,6 +286,7 @@ ${timelineSection(trace)}
 ${commandsSection(calls)}
 <h2>Files changed</h2>
 ${filesSection(calls)}
+${filePolicySection(calls)}
 <h2>Network destinations</h2>
 ${networkSection(calls, trace.egress_policy, trace.egress_policy_error)}
 </main>

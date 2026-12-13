@@ -765,6 +765,10 @@ class BridgeFrontTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('RAYTACE_BRIDGE', None)
         root = Path(self.folder.name)
         self.files = {'BRIDGE': root / 'bridge', 'BRIDGE_FRONT': root / 'bridge-front', 'BRIDGE_UPSTREAM': root / 'bridge-upstream'}
         for module in (network, engine):
@@ -792,11 +796,72 @@ class BridgeFrontTests(unittest.TestCase):
             self.files['BRIDGE_FRONT'].write_text(text)
             self.assertIsNone(network.front_port())
 
+    def test_local_lima_topology_is_decoupled_from_dns_choice(self):
+        with tempfile.TemporaryDirectory() as td:
+            vm_resolv = Path(td) / 'resolv.conf'
+            with mock.patch.object(network, 'VM_RESOLV', vm_resolv):
+                self.assertFalse(network.is_local_lima())
+                # A systemd-resolved host that is not Lima must keep the gateway address.
+                vm_resolv.write_text('nameserver 10.0.0.2\n')
+                self.assertFalse(network.is_local_lima())
+                # A host on a 192.168.5.0/24 LAN that is not .2 or .3 is not Lima.
+                vm_resolv.write_text('nameserver 192.168.5.10\n')
+                self.assertFalse(network.is_local_lima())
+                # Local Lima VM with 192.168.5.2 or 192.168.5.3 uses Lima topology.
+                vm_resolv.write_text('nameserver 192.168.5.2\n')
+                self.assertTrue(network.is_local_lima())
+                vm_resolv.write_text('nameserver 192.168.5.3\n')
+                self.assertTrue(network.is_local_lima())
+
+    def test_private_bridge_normalizes_env_and_rejects_invalid(self):
+        with mock.patch.dict(os.environ, {'RAYTACE_BRIDGE': ' http://10.0.0.5:8799/ '}):
+            self.assertEqual(network.private_bridge(), '10.0.0.5:8799')
+        for bad in ('10.0.0.0/8:8799', '10.0.0.5', '10.0.0.5:53', 'example.com:8799'):
+            with mock.patch.dict(os.environ, {'RAYTACE_BRIDGE': bad}):
+                with self.assertRaises(ValueError):
+                    network.private_bridge()
+
+    def test_private_bridge_falls_back_when_bridge_upstream_is_empty(self):
+        self.files['BRIDGE_UPSTREAM'].write_text('   \n')
+        self.files['BRIDGE'].write_text('http://10.0.0.5:8799/\n')
+        self.assertEqual(network.private_bridge(), '10.0.0.5:8799')
+
+    def test_write_bridge_clears_upstream_when_front_removed_and_leaves_no_temp_files(self):
+        self.files['BRIDGE_FRONT'].write_text('8790\n')
+        network.write_bridge('10.0.0.5:8799')
+        self.files['BRIDGE_FRONT'].unlink()
+        self.assertIsNone(network.write_bridge('10.0.0.5:8799'))
+        self.assertFalse(self.files['BRIDGE_UPSTREAM'].exists())
+        self.assertEqual(self.files['BRIDGE'].read_text(), 'http://10.0.0.5:8799\n')
+        self.assertEqual([p.name for p in Path(self.folder.name).iterdir()], ['bridge'])
+
+    def test_mechanics_bridge_falls_back_when_missing_or_empty(self):
+        with tempfile.TemporaryDirectory() as td:
+            bridge_file = Path(td) / 'bridge'
+            real_path = mechanics.Path
+            with mock.patch.object(mechanics, 'Path', lambda p: bridge_file if p == '/etc/raytace/bridge' else real_path(p)):
+                self.assertEqual(mechanics.bridge(), 'http://192.168.5.2:8799')
+                bridge_file.write_text('   \n')
+                self.assertEqual(mechanics.bridge(), 'http://192.168.5.2:8799')
+                bridge_file.write_text('http://172.30.60.1:8790\n')
+                self.assertEqual(mechanics.bridge(), 'http://172.30.60.1:8790')
+
+    def test_shell_exports_fresh_raytrace_broker(self):
+        with mock.patch.object(mechanics, 'bridge', return_value='http://192.168.5.2:8799'), \
+             mock.patch.object(mechanics.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run_mock:
+            mechanics.shell('sid-1')
+        cmd = run_mock.call_args[0][0]
+        self.assertIn('export RAYTRACE_BROKER="http://192.168.5.2:8799"', cmd[-1])
+
 
 class ForwarderUpstreamTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('RAYTACE_BRIDGE', None)
         root = Path(self.folder.name)
         self.upstream, self.vm = root / 'upstream-dns', root / 'resolv.conf'
         for name, path in (('UPSTREAM', self.upstream), ('VM_RESOLV', self.vm), ('RESOLV', root / 'sandbox-resolv.conf')):

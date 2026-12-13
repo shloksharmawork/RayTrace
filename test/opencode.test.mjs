@@ -283,3 +283,27 @@ test('normalizeOpenCodeExchange preserves system instructions, cache/cost metric
   });
   assert.equal(chatLen.response.payload.status, 'incomplete');
 });
+
+test('normalizeOpenCodeExchange normalizes streamed Anthropic exchanges carrying response.payload.events without messages', () => {
+  const streamed = normalizeOpenCodeExchange({
+    span_id: 'oc_stream_events_only',
+    provider: 'anthropic',
+    route: '/v1/messages',
+    request: { payload: { model: 'claude-sonnet-4-5', input: [{ role: 'user', content: 'hi' }] } },
+    response: {
+      status: 200,
+      payload: {
+        events: [
+          { type: 'message_start', message: { id: 'msg_1', model: 'claude-sonnet-4-5', usage: { input_tokens: 10 } } },
+          { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tu_1', name: 'bash', input: {} } },
+          { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"command":"npm test"}' } },
+          { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } },
+        ],
+      },
+    },
+  });
+  assert.equal(streamed.response.payload.status, 'completed');
+  assert.equal(streamed.response.payload.output[0].name, 'bash');
+  assert.equal(streamed.response.payload.output[0].arguments, '{"command":"npm test"}');
+  assert.deepEqual(streamed.request.payload.input, [{ role: 'user', content: 'hi' }]);
+});

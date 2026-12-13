@@ -156,3 +156,18 @@ test('without gh the comment is printed to paste', async () => {
   assert.equal(result.posted, null);
   assert.match(printed[0], /gh\) is not installed/);
 });
+
+test('report distinguishes recorded command line breaks from spaces in one table row', () => {
+  const command = trace().callVerifications[0];
+  const body = formatReport(trace({ callVerifications: [
+    { ...command, proposed: "printf 'alpha\nbeta\r\n' > notes.txt" },
+    { ...command, proposed: "printf 'alpha beta ' > notes.txt" },
+    { ...command, proposed: 'echo first\necho second | cat' },
+  ] }));
+  const rows = body.split('\n').filter(line => line.startsWith('| ✅'));
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /alpha␊beta␊/);
+  assert.match(rows[1], /alpha beta /);
+  assert.match(rows[2], /first␊echo second/);
+  assert.equal(rows[2].split('|').length, 4);
+});

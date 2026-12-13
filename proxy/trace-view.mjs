@@ -217,8 +217,10 @@ export async function readTraces(db, {
     const inputTokens = metrics.input_tokens ?? metrics.input ?? null;
     const outputTokens = metrics.output_tokens ?? metrics.output ?? null;
     const durationMs = metrics.durationMs ?? (Number.isFinite(elapsedMs) && elapsedMs >= 0 ? elapsedMs : null);
+    const responseModel = row.response?.payload?.model;
     trace.requests.push({ id: row.span_id, model: row.request?.payload?.model || 'unknown', startedAt: row.timestamp, completedAt: row.completed_at || null,
       ...metrics, input: metrics.input ?? inputTokens, output: metrics.output ?? outputTokens, durationMs,
+      ...(typeof responseModel === 'string' && responseModel.trim() ? { response_model: responseModel } : {}),
       input_tokens: inputTokens, output_tokens: outputTokens });
     // Rows are oldest-first, so the last request that produced text is the
     // turn's final answer, and the last completion is when the turn ended.
@@ -663,7 +665,7 @@ export async function readTraces(db, {
     });
   }
   for(const trace of result) {
-    if(turnId && ['open','running'].includes(trace.status))trace.captureComplete=false;
+    if(turnId && ['active','open','running'].includes(trace.status))trace.captureComplete=false;
     trace.captureHealth=await db.captureHealth?.(trace.sandboxId ?? trace.id,
     {since:Date.parse(trace.startedAt),until:Date.parse(trace.endedAt)});
     trace.claimFlags = detectBuildInstallClaims(trace);

@@ -23,6 +23,7 @@ export function parseEnvFile(text) {
     const eq = stripped.indexOf('=');
     if (eq <= 0) throw new Error(`Invalid env line ${lineNumber} (expected KEY=VALUE).`);
     const key = stripped.slice(0, eq).trim();
+    if (!key) throw new Error(`Invalid env line ${lineNumber} (expected KEY=VALUE).`);
     let value = stripped.slice(eq + 1);
     // A value is quoted only when it *opens* with a quote, and then the same
     // quote must close it before an optional comment. The old check also unquoted a value that merely
@@ -54,7 +55,8 @@ export function parseVarPairs(pairs = []) {
   for (const pair of pairs) {
     const eq = String(pair).indexOf('=');
     if (eq <= 0) throw new Error('Invalid --var (expected KEY=VALUE).');
-    const key = pair.slice(0, eq).trim();
+    const key = String(pair).slice(0, eq).trim();
+    if (!key) throw new Error('Invalid --var (expected KEY=VALUE).');
     setVariable(vars, key, pair.slice(eq + 1));
   }
   return vars;

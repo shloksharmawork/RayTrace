@@ -4,6 +4,12 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { closestCommand } from '../src/command-suggestion.mjs';
 
+// A downstream reader such as head may finish while stdout is still draining.
+process.stdout.on('error', (error) => {
+  if (error.code === 'EPIPE') process.exit(0);
+  throw error;
+});
+
 const HELP = `RayTrace: see what your coding agent did.
 
 Usage: raytrace <command>
@@ -168,6 +174,14 @@ function rejectExtraOperands(scope, sub, positionals, maxOperands, usage) {
   if (!extraOperands.length) return;
   console.error(`raytrace ${scope} ${sub}: unexpected argument: ${extraOperands.join(' ')}\n\n${usage}`);
   process.exit(2);
+}
+
+/** Flushes buffered piped stdout before exiting so large outputs are never truncated. */
+async function exitAfterOutput(code = 0) {
+  if (process.stdout.writable && !process.stdout.writableEnded) {
+    await new Promise((resolve) => process.stdout.write('', resolve));
+  }
+  process.exit(code);
 }
 
 // The recorder stores everything in node:sqlite and searches it with SQLite's FTS5,
@@ -502,7 +516,7 @@ if (command === 'export') {
         agent: parsed.values.agent ?? null,
         output: parsed.values.output ?? null,
       });
-      process.exit(0);
+      await exitAfterOutput(0);
     } catch (error) {
       console.error(`raytrace export: ${error.message}`);
       process.exit(1);
@@ -524,7 +538,7 @@ if (command === 'export') {
   const { exportCommand } = await import('../src/export.mjs');
   try {
     await exportCommand(traceId, { format, output: parsed.values.output });
-    process.exit(0);
+    await exitAfterOutput(0);
   } catch (error) {
     console.error(`raytrace export: ${error.message}`);
     process.exit(1);
@@ -591,7 +605,7 @@ if (command === 'report') {
   try {
     await reportCommand(traceId, { pr: parsed.values.pr ?? null, sandbox: parsed.values.sandbox ?? null,
       link: Boolean(parsed.values.link), dryRun: Boolean(parsed.values['dry-run']) });
-    process.exit(0);
+    await exitAfterOutput(0);
   } catch (error) { console.error(`raytrace report: ${error.message}`); process.exit(1); }
 }
 
@@ -622,7 +636,7 @@ if (command === 'eval') {
         output: parsed.values.output ?? null,
         card: Boolean(parsed.values.card),
       });
-      process.exit(0);
+      await exitAfterOutput(0);
     } catch (error) {
       console.error(`raytrace eval export: ${error.message}`);
       process.exit(1);
@@ -645,7 +659,7 @@ if (command === 'eval') {
         by: parsed.values.by ?? null,
         json: Boolean(parsed.values.json),
       });
-      process.exit(0);
+      await exitAfterOutput(0);
     } catch (error) {
       console.error(`raytrace eval run: ${error.message}`);
       process.exit(1);
@@ -668,7 +682,7 @@ if (command === 'traces') {
   const { tracesCommand } = await import('../src/traces.mjs');
   try {
     tracesCommand({ sandbox: parsed.values.sandbox ?? null, limit: parsed.values.limit, json: Boolean(parsed.values.json) });
-    process.exit(0);
+    await exitAfterOutput(0);
   } catch (error) {
     console.error(`raytrace traces: ${error.message}`);
     process.exit(error?.exitCode === 2 ? 2 : 1);
@@ -700,9 +714,7 @@ if (command === 'search') {
       offset: parsed.values.offset,
       json: Boolean(parsed.values.json),
     });
-    // Wait for piped JSON output before exiting with the query status.
-    if (parsed.values.json) await new Promise((resolve) => process.stdout.write('', resolve));
-    process.exit(result.error ? 1 : 0);
+    await exitAfterOutput(result.error ? 1 : 0);
   } catch (error) {
     console.error(`raytrace search: ${error.message}`);
     process.exit(error?.exitCode === 2 ? 2 : 1);
@@ -735,7 +747,7 @@ if (command === 'policy') {
         } });
       } catch (error) { console.error(`${error.message}\n\nUsage: raytrace policy validate [--policy <file>] [--json]`); process.exit(2); }
       const result = policyMod.validatePolicy({ policyPath: parsed.values.policy ?? null, json: Boolean(parsed.values.json) });
-      process.exit(result.valid ? 0 : 1);
+      await exitAfterOutput(result.valid ? 0 : 1);
     }
     if (sub === 'check') {
       let parsed;
@@ -756,7 +768,7 @@ if (command === 'policy') {
         policyPath: parsed.values.policy ?? null,
         json: Boolean(parsed.values.json),
       });
-      process.exit(0);
+      await exitAfterOutput(0);
     }
     console.error(unknownCommand(sub, ['init', 'validate', 'check'], 'policy'));
     process.exit(2);

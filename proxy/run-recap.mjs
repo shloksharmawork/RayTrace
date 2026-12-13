@@ -24,6 +24,7 @@ import { toolResultFacts, toolResultStatus } from './tool-metadata.mjs';
 
 export const RECAP_VERSION = 1;
 export const DEFAULT_OBSERVER = 'anthropic/claude-sonnet-5.5';
+const SHELL_TOOL_NAMES = /^(bash|powershell|shell|shell_command|exec_command|local_shell|container\.exec|unified_exec|run_terminal_cmd|run_command|execute_command|terminal)$/i;
 const MAX_STEPS = 80;
 const KEEP_FIRST = 30;
 const clip = (text, max) => { const line = String(text ?? '').replace(/\s+/g, ' ').trim(); return line.length > max ? `${line.slice(0, max - 1)}…` : line; };
@@ -74,7 +75,7 @@ export function recapOutline(trace) {
     // Only a sandbox can contradict the agent: outside one, nothing independent watched.
     const observed = !trace.sandboxId ? undefined
       : call.kernel_confirmed || call.verified ? { ran: true, ...(call.exit_code != null ? { exit_code: call.exit_code } : {}) }
-        : call.name === 'Bash' || /exec|shell/i.test(call.name) ? { ran: false } : undefined;
+        : SHELL_TOOL_NAMES.test(call.name ?? '') || /exec|shell/i.test(call.name ?? '') ? { ran: false } : undefined;
     return {
       step: index + 1, tool: call.name, asked: clip(call.proposed ?? call.name, 220),
       ...(note ? { agent_said_before: clip(note, 260) } : {}),
@@ -141,7 +142,7 @@ export function parseRecap(text, outline) {
   const happened = list(value.happened, 360, 8);
   if (!happened.length) return null;
   return {
-    headline: typeof value.headline === 'string' && !/\d\s?%/.test(value.headline) ? clip(value.headline, 220) : null,
+    headline: typeof value.headline === 'string' && !/\d\s?%|\bpercent\b/i.test(value.headline) ? clip(value.headline, 220) : null,
     happened,
     reasoning: list(value.reasoning, 420, 5, (item) => ({ confidence: ['likely', 'possible', 'unclear'].includes(item.confidence) ? item.confidence : 'possible' })),
     // A flag must point at the steps that disagree.

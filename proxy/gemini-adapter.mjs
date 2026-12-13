@@ -15,6 +15,21 @@ export const isGeminiExchange = (row) => Boolean(row && (row.provider === 'gemin
   || (Array.isArray(row.response?.payload) && row.response.payload.some((e) => Array.isArray(e?.candidates)))
   || (Array.isArray(row.response?.payload?.events) && row.response.payload.events.some((e) => Array.isArray(e?.candidates)))));
 
+const FAILED_FINISH_REASONS = new Set([
+  'SAFETY', 'RECITATION', 'LANGUAGE', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII',
+  'MALFORMED_FUNCTION_CALL', 'IMAGE_SAFETY', 'UNEXPECTED_TOOL_CALL', 'TOO_MANY_TOOL_CALLS',
+]);
+
+export function geminiStatus(events, hasCandidates) {
+  if (events.some((ev) => ev?.error)) return 'failed';
+  const finishReason = events.findLast((ev) => ev?.candidates?.[0]?.finishReason)?.candidates?.[0]?.finishReason
+    ?? events.findLast((ev) => ev?.candidates?.some((c) => c?.finishReason))?.candidates?.findLast((c) => c?.finishReason)?.finishReason
+    ?? null;
+  if (finishReason === 'MAX_TOKENS') return 'incomplete';
+  if (finishReason && FAILED_FINISH_REASONS.has(String(finishReason).toUpperCase())) return 'failed';
+  return hasCandidates ? 'completed' : undefined;
+}
+
 const stableCallId = (scope, idx, name) => `gemini_${createHash('sha1').update(`${scope ?? ''}:${idx}:${name}`).digest('hex').slice(0, 12)}`;
 const textOf = (parts) => (Array.isArray(parts) ? parts.filter((p) => typeof p?.text === 'string' && !p?.thought).map((p) => p.text).join('') : '');
 
@@ -63,6 +78,6 @@ export function normalizeGeminiExchange(row) {
     ...row,
     ...(metrics ? { metrics } : {}),
     request: { ...row.request, payload: { ...reqPayload, model, ...(sysText ? { instructions: sysText } : {}), input } },
-    response: { ...row.response, payload: { ...baseResponse, status: baseResponse.status ?? (hasCandidates ? 'completed' : undefined), output } },
+    response: { ...row.response, payload: { ...baseResponse, status: baseResponse.status ?? geminiStatus(events, hasCandidates), output } },
   };
 }
