@@ -210,6 +210,9 @@ function splitShellClauses(command) {
       start = i + 1;
       continue;
     }
+    // `>|` is the noclobber override, not a pipe: the `|` belongs to the
+    // redirect and the file name follows it.
+    if (ch === '|' && command[i - 1] === '>') continue;
     if (ch === ';' || ch === '\n' || ch === '|') {
       parts.push(command.slice(start, i).trim());
       start = i + 1;
@@ -223,7 +226,11 @@ function splitShellClauses(command) {
 function tokenizeClause(clause) {
   const cleaned = clause
     .replace(/\s*\d*>&\d+/g, '')
-    .replace(/\s*\d*>>?\s*\S+/g, '')
+    // `>|` is the noclobber override: the same redirect as `>`, one more
+    // character. Without the `\|?` the `|` was left behind as an argument, so
+    // `npm install >| log.txt` reported a package called `>` and stopped being
+    // a bulk install.
+    .replace(/\s*\d*>>?\|?\s*\S+/g, '')
     .replace(/\s*<\s*\S+/g, '')
     .trim();
   const tokens = [];
