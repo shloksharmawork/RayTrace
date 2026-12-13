@@ -460,6 +460,10 @@ function takesValue(arg, prog) {
   if (VALUED_OPTIONS.has(arg)) return true;
   return VALUED_SHORT_OPTIONS[prog]?.has(arg) === true;
 }
+/** The package-manager verbs that run a binary instead of a package script:
+ * `npm x` / `npm exec`, and yarn's and pnpm's `dlx` / `exec`. */
+const PKG_EXEC_VERB = /^(?:x|exec|dlx)$/;
+
 function bareWords(args, prog) {
   const words = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -693,9 +697,15 @@ function describeClause(clause) {
       if (!script) return null;
       if (script === 'install' || script === 'i' || script === 'ci' || script === 'add') return 'installed dependencies';
       if (script === 'test') return 'ran the test script';
-      if (prog === 'npm' && (script === 'exec' || script === 'x')) {
+      // `npm exec` / `npm x`, `yarn dlx`, `pnpm dlx` and `pnpm exec` / `yarn exec`
+      // all fetch a package and run its binary: the word after them is a
+      // program, not a script from package.json. Only npm's short forms were
+      // handled, so `yarn dlx vitest` said "ran the dlx script" and
+      // `pnpm exec tsc` "ran the exec script" -- a sentence about something
+      // that never ran.
+      if (PKG_EXEC_VERB.test(script)) {
         const at = words.indexOf(script);
-        return words[at + 1] ? `ran ${words[at + 1]} (via npm exec)` : null;
+        return words[at + 1] ? `ran ${words[at + 1]} (via ${prog} ${script})` : null;
       }
       return `ran the ${script} script`;
     }
