@@ -291,6 +291,8 @@ export function splitShellSegments(command) {
       if (text[i + 1] === '|') {
         segments.push({ text: text.slice(start, i), pipedOut: false });
         i += 1;
+      } else if (text[i - 1] === '>') {
+        continue;
       } else {
         segments.push({ text: text.slice(start, i), pipedOut: true });
       }

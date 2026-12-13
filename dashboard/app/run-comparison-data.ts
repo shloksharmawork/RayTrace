@@ -72,17 +72,20 @@ export function contextText(trace: ComparisonTrace, exchange: string) {
 // Only recognize metadata at the start. File contents and test logs can
 // themselves contain an "Output:" line or a quoted exit code.
 const runnerHeader = /^(?:Chunk ID: [^\r\n]+\r?\n)?(?:Wall time: [^\r\n]+\r?\n)?Process exited with code (-?\d+)(?:\r?\n(?:Original token count: \d+\r?\n)?(?:Final output|Output):\r?\n|$)/;
-function resultText(value:unknown):string {
+function resultTextValue(value:unknown):string|null {
   // Anthropic tool_result text blocks: the text the agent read (trace-utils' blockText).
   const blocks=Array.isArray(value)&&value.length>0&&value.every(part=>part?.type==='text'&&typeof part.text==='string');
-  const text=typeof value==='string'?value:blocks?value.map(part=>part.text).join('\n'):stable(value);
-  return text.replace(runnerHeader,'');
+  return typeof value==='string'?value:blocks?value.map(part=>part.text).join('\n'):null;
+}
+function resultText(value:unknown):string {
+  return (resultTextValue(value) ?? stable(value)).replace(runnerHeader,'');
 }
 function reportedExit(raw:Record<string,unknown>):number|null {
   if(typeof raw.exit_code==='number') return raw.exit_code;
-  const output=raw.output;
+  const output=raw.output ?? raw.content;
   if(output && typeof output==='object' && 'exit_code' in output && typeof output.exit_code==='number') return output.exit_code;
-  const code = typeof output === 'string' && runnerHeader.exec(output);
+  const text = resultTextValue(output);
+  const code = text !== null && runnerHeader.exec(text);
   return code ? Number(code[1]) : null;
 }
 export type Difference={kind:string;summary:string;a?:Action;b?:Action;step?:number;baselineEvidence?:unknown;comparisonEvidence?:unknown};

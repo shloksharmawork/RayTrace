@@ -31,6 +31,21 @@ test('same command with exit 0 versus 1 is a result difference with proof refere
  const d=firstDifference(detailed('Process exited with code 0\nOutput:\npass'),detailed('Process exited with code 1\nOutput:\nfail'));
  assert.equal(d.kind,'result');assert.equal(d.a.exchangeId,'e');assert.equal(d.b.reportedExit,1);
 });
+test('native Anthropic text-block results preserve exit differences even when output is the same',()=>{
+ const trace=(code)=>{
+  const t=detailed('');
+  t.events[1].raw=JSON.stringify({type:'tool_result',tool_use_id:'repeated',content:[{type:'text',text:`Process exited with code ${code}\nOutput:\nsame output`}]});
+  return t;
+ };
+ const a=trace(0), b=trace(1), difference=firstDifference(a,b);
+ assert.equal(actions(a)[0].reportedExit,0);
+ assert.equal(actions(b)[0].reportedExit,1);
+ assert.equal(difference.kind,'result');
+ assert.equal(difference.a.result,difference.b.result);
+ const quoted=trace(0);
+ quoted.events[1].raw=JSON.stringify({content:[{type:'text',text:'example\nProcess exited with code 9'}]});
+ assert.equal(actions(quoted)[0].reportedExit,null);
+});
 test('prompt and settings differences precede later tool failures',()=>{
  assert.equal(firstDifference(detailed('ok',{promptRaw:'A'}),detailed('fail',{promptRaw:'B'})).kind,'prompt');
  const b=detailed('fail');b.comparisonRequests[0].instructions='different';

@@ -529,6 +529,58 @@ function stripRedirections(clause) {
  * cannot be proved from its text. Plain words come first; the command's own
  * name rides along in brackets where a reader may not know it (`pwd`).
  */
+
+/**
+ * Replaces the body of each shell comment with a space, in one pass over the
+ * whole command.
+ *
+ * Two rules have to hold at the same time, and they pull in opposite
+ * directions:
+ *
+ *  - A comment ends at the newline, not at the end of the command. `cat a.txt
+ *    # note` on one line and `rm -rf build` on the next is two commands, and
+ *    the second one ran. Hiding it would be worse than the bug this fixes.
+ *  - Quote state carries across newlines. A `#` on a later line of a quoted
+ *    string is text, not a comment -- a commit message with a Markdown
+ *    heading is the common shape -- and treating it as one eats the closing
+ *    quote and every command after it.
+ *
+ * So the walk is over characters, not lines: the quote state advances the same
+ * way on a newline as on anything else, and only an unquoted `#` at the start
+ * of a word ends the run, at the next newline.
+ */
+function stripCommandComments(command) {
+  const text = String(command ?? '');
+  if (text.indexOf('#') === -1) return text;
+  let out = '';
+  let quote = null;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (quote) {
+      out += ch;
+      if (quote === '"' && ch === '\\' && i + 1 < text.length) { out += text[i + 1]; i += 2; continue; }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; out += ch; i += 1; continue; }
+    if (ch === '\\' && i + 1 < text.length) { out += ch + text[i + 1]; i += 2; continue; }
+    if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
+      // The comment body becomes a space; the newline that ends it stays, so
+      // the next command is parsed normally.
+      out += ' ';
+      let j = i + 1;
+      while (j < text.length && text[j] !== '\n') j += 1;
+      i = j;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 function describeClause(clause) {
   if (/^(?:cat|echo|printf)\b/.test(clause)) {
     // `echo hi > "my report.md"` writes one file whose name holds spaces, not
@@ -778,6 +830,11 @@ export function describeCommand(command) {
     if (words.length === 1 && /\s/.test(words[0])) text = words[0].trim();
   }
   if (!text) return null;
+  // A shell comment ends the command, `;` and all: `cat f.txt # then; rm -rf
+  // build` runs one command, not two. Cut it before splitting, so the clause
+  // splitter cannot read the comment's separators as further commands.
+  text = stripCommandComments(text);
+  if (!text.trim()) return null;
   // `for c in npm yarn pnpm; do command -v "$c" …; done`: one check, many names.
   const loop = text.match(/^for\s+\w+\s+in\s+([^;]+?)\s*;\s*do\s+command\s+-v\b/);
   if (loop) return `checked which of ${loop[1].split(/\s+/).filter(Boolean).join(', ')} are installed`;

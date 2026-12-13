@@ -3,6 +3,38 @@ export const TOOL_RESULT_KINDS = ['function_call_output', 'custom_tool_call_outp
 
 const outputText = (output) => typeof output === 'string' ? output : Array.isArray(output) ? output.map(part => part?.text || '').join('\n') : '';
 
+// Gemini CLI's run_shell_command answers with `{"output": "<text>"}` where the
+// text is `Output: <command output>`, then its own lines: `Error: <message>`
+// when the command could not run (with `Exit Code: 1`), `Exit Code: N` only
+// when N is not 0, and
+// `Signal:`, `Background PIDs:`, `Process Group PGID:`. They come after the
+// command's output, so only the run of them at the very end is read.
+const GEMINI_TRAILER = /^(?:Exit Code: (-?\d+)|Signal: .+|Background PIDs: .+|Process Group PGID: \d+)$/;
+
+/** `{ exitCode, signal }` from a Gemini CLI shell result, or null. */
+function geminiShellResult(output) {
+  let envelope = output;
+  if (typeof output === 'string') {
+    if (!output.startsWith('{')) return null;
+    try { envelope = JSON.parse(output); } catch { return null; }
+  }
+  const text = envelope && typeof envelope === 'object' && !Array.isArray(envelope) ? envelope.output : null;
+  if (typeof text !== 'string' || !text.startsWith('Output: ')) return null;
+  const lines = text.replace(/\r\n/g, '\n').replace(/\n+$/, '').split('\n');
+  let end = lines.length;
+  const result = { exitCode: null, signal: false };
+  while (end > 1) {
+    const match = GEMINI_TRAILER.exec(lines[end - 1]);
+    if (!match) break;
+    if (match[1] != null) result.exitCode = Number(match[1]);
+    if (lines[end - 1].startsWith('Signal: ')) result.signal = true;
+    end -= 1;
+  }
+  // `Process Group PGID` (or the exit code) marks the runner's own trailer.
+  if (end === lines.length) return null;
+  return result;
+}
+
 // Unified exec returns this object directly or serializes it as the tool output.
 // Only read the outer envelope; its output field is command-owned text.
 function executionResult(output) {
@@ -43,6 +75,15 @@ export function toolResultFacts(item) {
         facts.wallMs = Math.round(execution.wall_time_seconds * 1000);
       }
     }
+    return facts;
+  }
+  const gemini = geminiShellResult(output);
+  if (gemini) {
+    if (gemini.exitCode != null) facts.exitCode = gemini.exitCode;
+    // No exit code or signal is how Gemini CLI says the command worked. An
+    // `Error:` line alone proves nothing: a command that could not start also
+    // gets `Exit Code: 1`, so without one the line is the command's own output.
+    else if (!gemini.signal) facts.impliedSuccess = true;
     return facts;
   }
   const text = outputText(output);
@@ -107,6 +148,8 @@ export function toolResultStatus(item) {
   const code = item.exit_code ?? execution?.exit_code ?? (output && typeof output === 'object' && !Array.isArray(output) ? output.exit_code : undefined);
   if (typeof code === 'number') return code === 0 ? 'Successful' : 'Failed';
   if (execution && Number.isInteger(execution.session_id)) return 'Still running';
+  const gemini = geminiShellResult(output);
+  if (gemini) return gemini.signal || (gemini.exitCode ?? 0) !== 0 ? 'Failed' : 'Successful';
   const text = outputText(output);
   // Read runner metadata only, never infer failure from file contents or logs.
   const header = text.split(/^Output:\s*$/m)[0].slice(0, 1000);

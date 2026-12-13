@@ -388,4 +388,6 @@ test('wrapper flags on sudo, env, timeout, and package managers do not hide the 
   assert.equal(categoryOf('npm --workspaces test'), 'test');
   assert.equal(categoryOf('npm run --workspaces test'), 'test');
   assert.equal(categoryOf('npm -w web test'), 'test');
+  assert.equal(categoryOf('echo hi >| out.txt'), 'write');
+  assert.equal(categoryOf('echo hi >| /dev/null'), 'run');
 });
