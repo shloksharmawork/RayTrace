@@ -91,7 +91,7 @@ const SEARCH = set('grep egrep fgrep zgrep rg ag ack find fd fdfind ls tree loca
 const WRITE = set('touch mkdir ln cp rsync install dd mktemp unzip zip gzip gunzip');
 const EDIT = set('patch apply_patch ed ex chmod chown chgrp truncate dos2unix isort');
 const DELETE = set('rm rmdir unlink shred mv trash');
-const TEST = set('pytest py.test tox nox jest vitest mocha ava cypress rspec phpunit oxlint biome tsc mypy pyright pylint flake8 shellcheck ctest stylelint markdownlint hadolint yamllint actionlint');
+const TEST = set('pytest py.test tox nox jest vitest mocha ava cypress rspec phpunit oxlint biome mypy pyright pylint flake8 shellcheck ctest stylelint markdownlint hadolint yamllint actionlint');
 const BUILD = set('cmake ninja gcc g++ cc clang clang++ rustc javac swiftc ld webpack rollup esbuild pipx');
 const GIT = set('gh hub svn hg');
 const WEB = set('curl wget http https ssh scp sftp nc ncat netcat ping dig nslookup host telnet ftp traceroute whois');
@@ -277,6 +277,10 @@ const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-S', '--unset', '--chdir', '--spli
 const TIMEOUT_VALUE_FLAGS = new Set(['-k', '-s', '--kill-after', '--signal']);
 const PKG_VALUE_FLAGS = new Set(['-C', '--cwd', '--prefix', '-F', '--filter', '--workspace', '--userconfig', '--cache', '--registry']);
 const NPM_VALUE_FLAGS = new Set([...PKG_VALUE_FLAGS, '-w']);
+// npm's short forms of its own verbs (npm help 7 npm-scripts): `npm r <script>`
+// and `npm rum <script>` are `npm run <script>`, so the script after them has to
+// be read the way `npm run` reads it.
+const NPM_RUN_ALIAS = new Set(['run', 'run-script', 'rum', 'urn', 'r']);
 const stripFlags = (args, valued) => {
   const out = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -482,6 +486,13 @@ function inPlaceEdits(program, args) {
   if (program === 'tar') return /t/.test((args[0] ?? '').replace(/^--?/, '')) && !/[xc]/.test(args[0] ?? '') ? 'read' : 'write';
   if (program === 'prettier') return has(args, '--write', '-w') ? 'edit' : 'test';
   if (program === 'eslint') return has(args, '--fix') ? 'edit' : 'test';
+  // `tsc` emits into the project (or beside the sources), so the trace already
+  // calls it a build everywhere else: build-install-claims places it under
+  // `kind: 'build'` unless it is only asked for its version or help, and
+  // `pwsh: npm run build` is a build. Only the Tool column had it as a test,
+  // which put type-checking in the same bucket as the tests that ran. `--noEmit`
+  // is the one form that writes nothing, so it stays a check.
+  if (program === 'tsc') return has(args, '--version', '-v', '--help', '--init') ? 'run' : has(args, '--noEmit') ? 'test' : 'build';
   if (program === 'black' || program === 'rustfmt') return has(args, '--check', '--diff') ? 'test' : 'edit';
   if (program === 'gofmt') return has(args, '-w') ? 'edit' : 'test';
   if (program === 'ruff') return sub === 'format' ? (has(args, '--check', '--diff') ? 'test' : 'edit') : has(args, '--fix') ? 'edit' : 'test';
@@ -493,10 +504,19 @@ function inPlaceEdits(program, args) {
     const pkgFlags = program === 'npm' ? NPM_VALUE_FLAGS : PKG_VALUE_FLAGS;
     const pkgSub = firstPlain(args, pkgFlags);
     if (!pkgSub) return program === 'yarn' ? 'build' : VAGUE;
-    if (pkgSub === 'test' || pkgSub === 't') return 'test';
+    if (pkgSub === 'test' || pkgSub === 't' || pkgSub === 'tst') return 'test';
     if (pkgSub === 'start') return 'run';
+    // `npm r <script>` and `npm rum <script>` are `npm run <script>` (npm's own
+    // short forms of its verbs); without them the script name was read as the
+    // verb's argument only by accident, and `npm r test` came out unplaced.
+    if (program === 'npm' && NPM_RUN_ALIAS.has(pkgSub) && pkgSub !== 'run' && pkgSub !== 'run-script') {
+      const name = firstPlain(afterPlain(args, pkgFlags), pkgFlags);
+      return (name && (scriptCategory(name) ?? (SCRIPT_PATH.test(name) ? 'run' : null))) || VAGUE;
+    }
     if (pkgSub === 'run' || pkgSub === 'run-script') {
       const name = firstPlain(afterPlain(args, pkgFlags), pkgFlags);
+      // `npm run t` is `npm test`: the alias is a script name, not a runner name.
+      if (program === 'npm' && name && (name === 'test' || name === 't')) return 'test';
       return (name && (scriptCategory(name) ?? (SCRIPT_PATH.test(name) ? 'run' : null))) || VAGUE;
     }
     if (['exec', 'dlx', 'x'].includes(pkgSub)) { const rest = afterPlain(args, pkgFlags); return rest.length ? programCategory(rest) : VAGUE; }

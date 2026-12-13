@@ -54,6 +54,13 @@ const TEST_SUBCOMMAND = new Set(['deno', 'playwright', 'cargo', 'go', 'dotnet', 
 // the subcommand (`pnpm --filter web test`, `npm --prefix app test`).
 const NPM_VALUED = new Set(['--filter', '-F', '--prefix', '-C', '--dir', '--cwd', '-w', '--workspace']);
 const TEST_SCRIPT = /^(?:test|tests|e2e|spec|unit|integration)(?:[:_-][\w:-]+)?$|^[\w-]+:(?:test|tests|e2e|spec|unit|integration)(?:[:_-][\w-]+)?$|^(?:unit|e2e|integration)-tests?$/i;
+// npm's own aliases for `test` and `run` (npm help 7 npm-scripts): `npm t` does
+// the same thing as `npm test` and `npm r <script>` the same as `npm run
+// <script>`. The npm-family branch below already knew `t` but only when it was
+// written without the verb, so `npm t` was a test run and `npm run t` was not,
+// though both run the same script.
+const NPM_TEST_ALIAS = new Set(['test', 't', 'tst']);
+const NPM_RUN_ALIAS = new Set(['run', 'run-script', 'rum', 'urn', 'r']);
 const SHELL_VALUED_FLAGS = /^[-+][a-z]*o$/i;
 const MAX_SHELL_DEPTH = 4;
 
@@ -224,10 +231,19 @@ function isSegmentTestRunner(words, depth = 0) {
     // `yarn workspace web test`, `pnpm --filter web test`: drop the workspace name.
     if (prog === 'yarn' && (plain[0] === 'workspace')) plain.splice(0, 2);
     if (prog === 'yarn' && (plain[0] === 'workspaces') && plain[1] === 'foreach') plain.splice(0, 2);
-    const sub = plain[0];
+    // `npm t` / `npm tst` are `npm test`, and `npm r <script>` / `npm rum <script>`
+    // are `npm run <script>`: resolve the alias before reading the script name,
+    // so both spellings of the same run agree. `npm run t` survives too --
+    // after the alias resolves, `t` is looked up like any other script name.
+    let sub = plain[0];
+    if (sub && NPM_RUN_ALIAS.has(sub)) sub = plain[1];
+    if (sub && NPM_TEST_ALIAS.has(sub) && !(plain[0] && !NPM_RUN_ALIAS.has(plain[0]) && plain[0] !== sub)) {
+      // `npm test` on its own, or `npm run test` after the alias resolved.
+      if (plain.length === 1) return true;
+    }
     if (!sub) return false;
     if (sub === 'test' || sub === 't') return true;
-    if (sub === 'run' || sub === 'run-script') return Boolean(plain[1] && TEST_SCRIPT.test(plain[1]));
+    if (plain[0] && NPM_RUN_ALIAS.has(plain[0])) return Boolean(plain[1] && TEST_SCRIPT.test(plain[1]));
     // `npm exec jest`, `pnpm exec vitest run`, `yarn dlx vitest`, and yarn/pnpm/bun
     // running a binary directly (`yarn jest`).
     if (['exec', 'dlx', 'x'].includes(sub)) return plain.length > 1 && isSegmentTestRunner(plain.slice(1), depth);
