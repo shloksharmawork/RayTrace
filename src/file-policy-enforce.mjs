@@ -69,15 +69,24 @@ function literalPathFor(base, options) {
   return null;
 }
 
-/** The decision for one path, per operation. */
+/**
+ * The decision for one path, per operation.
+ *
+ * The probe runs every operation, but the chain that gets written down has to
+ * name the operations the *policy* named. A `deny ... operations: [read]`
+ * catches an `access` (an `access` is judged as the read it may be, see
+ * `coversAccess`) and `evaluateFileAccess` reports the rule's operation, so
+ * listing the probe's operation instead wrote `access` into the chain and the
+ * hook refused an `access` the policy had never scoped.
+ */
 function decisionsFor(policy, candidate, options) {
-  const decisions = ENFORCED_OPERATIONS.map((operation) => ({
-    operation,
-    action: evaluateFileAccess(policy, candidate, { ...options, operation }).action,
-  }));
+  const decisions = ENFORCED_OPERATIONS.map((operation) => {
+    const decision = evaluateFileAccess(policy, candidate, { ...options, operation });
+    return { operation: decision.operation ?? operation, action: decision.action };
+  });
   return {
     allDenied: decisions.every((entry) => entry.action === 'deny'),
-    deniedOperations: decisions.filter((entry) => entry.action === 'deny').map((entry) => entry.operation),
+    deniedOperations: [...new Set(decisions.filter((entry) => entry.action === 'deny').map((entry) => entry.operation))],
   };
 }
 

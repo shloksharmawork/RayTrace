@@ -693,18 +693,70 @@ function decisionFor(rule, context, { source = rule.source ?? 'user' } = {}) {
     action: rule.action,
     rule: rule.pattern,
     source,
+    effectiveOperation: rule.effectiveOperation,
     reason: rule.reason ?? null,
-    operation: context.operation,
+    // The operation the rule was judged against. A rule scoped to `write` that
+    // catches an `access` (see `coversAccess`) is reported as the `write` it
+    // matched; the enforcement planner keys its per-operation chains on this,
+    // so reporting the untouched `access` listed the path as denied for an
+    // operation the policy never named.
+    operation: rule.effectiveOperation ?? context.operation,
   };
+}
+
+/**
+ * The operation a rule scoped to `[read, write, delete, execute]` should be
+ * judged against when the caller only knows a path was touched.
+ *
+ * A shell command's targets carry `operation: 'access'` -- `cat f` and `rm f`
+ * are the same shape to the extractor, which reads paths out of the line and
+ * cannot say which one this is. `access` is not in the policy's vocabulary
+ * (`read`, `write`, `delete`, `execute`), so a rule scoped to those skipped
+ * every shell target and the path fell through to whatever allowed it: a
+ * `deny secrets/** operations: [read, write, delete, execute]` did not catch
+ * `cat secrets/key` or `rm secrets/key`, and the report came back clean.
+ *
+ * A rule that names a read or a write covers an `access`, because reading or
+ * writing the path is how a shell touches a file. A rule scoped to `execute`
+ * alone does not: running `./scripts/x.sh` is not reading or writing it.
+ */
+function coversAccess(rule) {
+  // `read` only. `access` is the least specific thing a shell command can say,
+  // so widening it has to be safe in the direction of the rule's action, and
+  // only a `deny` is. A `deny ... operations: [write]` covering `cat f` loses
+  // the write reading, which errs towards blocking. An `allow` must stay
+  // exact: a `write`-scoped allow covering `access` would turn `cat f` and
+  // `rm f` into allowed reads and deletes of a path whose writes the policy
+  // was willing to permit -- `allow: [write]` would have granted `cat` on a
+  // file inside a denied directory. A `deny` scoped to `execute` alone is
+  // still not widened: running a script is not reading it.
+  return rule.action === 'deny' && rule.operations.includes('read');
 }
 
 function firstRule(rules, context) {
   for (const rule of rules ?? []) {
-    if (rule.operations && context.operation && !rule.operations.includes(context.operation)) continue;
-    if (rule.operations && !context.operation) continue;
+    const effectiveOperation = context.operation;
+    if (rule.operations) {
+      if (!effectiveOperation) continue;
+      if (!rule.operations.includes(effectiveOperation)
+        && !(effectiveOperation === 'access' && coversAccess(rule))) continue;
+    }
     if (ruleMatches(rule, context)) return rule;
   }
   return null;
+}
+
+/** The operation a rule is judged against, recorded so a caller can see it. */
+function withEffectiveOperation(rule, context) {
+  if (!rule) return null;
+  // An `access` is judged against the operation the matching rule names, so a
+  // `deny ... operations: [read]` reports itself as the `read` that caught it.
+  // The enforcement planner keys its per-operation chains on this; reporting
+  // the untouched `access` listed the path as denied for an operation the
+  // policy never named.
+  if (!(rule.operations && context.operation === 'access')) return rule;
+  const effectiveOperation = rule.operations.find((op) => op === 'read' || op === 'write' || op === 'delete');
+  return effectiveOperation ? { ...rule, effectiveOperation } : rule;
 }
 
 function operationFromRole(role) {
@@ -760,10 +812,10 @@ export function evaluateFileAccess(policy, candidatePath, {
     caseInsensitive: process.platform === 'win32' || process.platform === 'darwin',
     operation: normalizeOperation(operation),
   };
-  const userRule = firstRule(active.rules, context);
+  const userRule = withEffectiveOperation(firstRule(active.rules, context), context);
   if (userRule) return decisionFor(userRule, context, { source: 'user' });
   if (active.useDefaults !== false) {
-    const builtIn = firstRule(active.defaults ?? DEFAULT_RULES, context);
+    const builtIn = withEffectiveOperation(firstRule(active.defaults ?? DEFAULT_RULES, context), context);
     if (builtIn) return decisionFor(builtIn, context, { source: 'default' });
   }
   if (!insideWorkspace) {
