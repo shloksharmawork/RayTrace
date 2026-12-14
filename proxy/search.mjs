@@ -226,9 +226,17 @@ export function parseSearchQuery(input = '') {
     }
     const phrase = token.phrase || token.quoted;
     const prefix = !phrase && token.value.endsWith('*') && token.value.length > 1;
+    // An empty term matches nothing, so its negation matched everything: `-\"\"`
+    // returned the whole db and reported no error at all.
+    if (!token.value.trim()) { errors.push('Invalid search term: (empty)'); continue; }
     text.push({ value: prefix ? token.value.slice(0, -1) : token.value, phrase, prefix, negated: token.negated });
   }
-  return { text, filters, pipe: parsePipe(pipeText, errors), errors };
+  // The pipe's own errors are kept apart: a rejected pipe keeps its documented
+  // fallback to events mode (proxy/search-timechart-span.test.mjs), while a
+  // rejected filter must not be answered at all.
+  const pipeErrors = [];
+  const pipe = parsePipe(pipeText, pipeErrors);
+  return { text, filters, pipe, errors: [...errors, ...pipeErrors], pipeErrors };
 }
 
 // ------------------------------------------------------------ SQL building
@@ -428,10 +436,33 @@ function boundedInteger(value, fallback, minimum, maximum) {
  * Events mode returns hits + facets + histogram + summary; a pipe
  * returns its aggregation instead.
  */
+/** The shape `runSearch` returns in events mode, with nothing matched. */
+function emptyResult(query, parsed, limit, offset) {
+  return {
+    mode: 'events', query, errors: parsed.errors, total: 0,
+    limit, offset, hits: [],
+    summary: { total: 0, failed: 0, mismatched: 0, http_errors: 0 },
+    histogramBucketMs: null, histogram: [],
+    facets: { outcome: [], tool: [], model: [], category: [], exit_code: [] },
+  };
+}
+
 export function runSearch(db, { q = '', fromMs = null, toMs = null, session = null, limit = 50, offset = 0 } = {}) {
   const parsed = parseSearchQuery(q);
   const range = { fromMs, toMs, session };
   if (parsed.pipe) return { query: q, errors: parsed.errors, ...runStats(db, parsed, range) };
+
+  // A rejected *filter* or *term* makes the query unanswerable. The parser drops
+  // the filter from the clause list, so running the rest silently widens the
+  // query instead of narrowing it: `-outcome:fail` negated nothing and matched
+  // every row, `-foo:bar` became the free text `foo:bar` (which no event holds,
+  // so its negation matched every row too), `-tool:` became an equality on the
+  // empty string, and `-\"\"` was an empty term whose negation matched all. Every
+  // one of them answered "here is everything" for a query the user had just been
+  // told was invalid.
+  if (parsed.errors.length > parsed.pipeErrors.length) {
+    return emptyResult(q, parsed, boundedInteger(limit, 50, 1, 200), boundedInteger(offset, 0, 0, Number.MAX_SAFE_INTEGER));
+  }
 
   const scoped = materialize(db, parsed, range);
   const MATCHED = 'FROM _raytace_m m JOIN search_events se ON se.rowid = m.rid';
