@@ -1198,8 +1198,10 @@ const COMMAND_VALUED_FLAGS = {
   tail: new Set(['-n', '-c', '--lines', '--bytes']),
   stat: new Set(['-c', '--format', '--printf']),
   sed: new Set(['-e', '-f']),
-  touch: new Set(['-d', '--date', '-t']),
+  touch: new Set(['-d', '--date', '-t', '-r', '--reference']),
+  truncate: new Set(['-s', '-r', '--size', '--reference']),
 };
+const FILE_ONLY_COMMANDS = new Set(['rm', 'unlink', 'rmdir', 'shred', 'touch', 'truncate', 'tee', 'cat']);
 
 const UNKNOWN_CD_TARGET_RE = /\$(?!HOME\b|\{HOME\})|`/;
 
@@ -1472,7 +1474,9 @@ export function extractCommandTargets(command) {
               continue;
             }
           }
-          if (!pathCandidate(cleaned, { allowBare })) continue;
+          const bareOperand = FILE_ONLY_COMMANDS.has(base) && !tokenObj.quoted && rawArgs.includes(cleaned)
+            && /^[A-Za-z_][\w.-]*$/.test(cleaned);
+          if (!bareOperand && !pathCandidate(cleaned, { allowBare })) continue;
           const op = pieceOp ?? curlOp ?? baseOp;
           pushPath(targets, cleaned, op, seen, true, clauseCwd);
         }
